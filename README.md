@@ -61,8 +61,10 @@ commande :
 - `off` remet `Enabled=0` : le payload restaure immédiatement l'icône, l'agent
   s'arrête et la clé Run est supprimée. Le payload reste chargé dans explorer
   jusqu'à sa prochaine fermeture, sans effet.
-- L'interface graphique active les journaux (`Log=1`) à son ouverture et
-  appelle `SoundIconHider.exe on --log` / `off`. L'interrupteur « Démarrer
+- L'interface graphique n'active pas les journaux à l'ouverture : elle
+  conserve le réglage `Log` existant (utiliser `log on|off` pour le changer),
+  et appelle `SoundIconHider.exe on --log` / `off` (une activation via
+  l'interface active donc les journaux). L'interrupteur « Démarrer
   avec Windows » pilote uniquement la clé Run, sans couper l'agent en cours ;
   son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
@@ -72,8 +74,8 @@ commande :
 
 ### Journaux de diagnostic
 
-Activés par `on --log` ou automatiquement par l'interface graphique (`Log=1`,
-modifiable à chaud sans redémarrer explorer) :
+Activés par `on --log`, `log on`, ou par une activation via l'interface
+graphique (modifiable à chaud sans redémarrer explorer) :
 
 - `%LOCALAPPDATA%\SoundIconHider\agent.log`
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
@@ -118,8 +120,8 @@ build.cmd
 
 Prérequis :
 
-- Visual Studio 2019 Build Tools (MSVC 14.29 x64, `vcvars64.bat`) — adapter
-  le chemin dans `build.cmd` si l'installation diffère ;
+- Visual Studio Build Tools avec la charge de travail C++ x64 (détecté via
+  `vswhere.exe`, repli sur Visual Studio 2019 Build Tools) ;
 - Windows SDK 10.0.19041.0 avec les en-têtes C++/WinRT
   (`Include\10.0.19041.0\cppwinrt`) ;
 - MinHook 1.3.3 vendorisé dans `third_party\minhook` (BSD 2-Clause,
@@ -178,8 +180,11 @@ Limites connues :
 - Après une mise à jour Windows non prise en charge, l'agent peut redémarrer
   explorer jusqu'à deux fois avant d'abandonner (aucune boucle infinie).
 - La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
-  Automation (nom du bouton commençant par « Volume » hors écran = masquée).
+  Automation (nom accessible « Volume » du bouton système, sensible à la
+  langue de Windows : FR/EN).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (sauvegarde et
+  restaure `Log`, `GuiTheme` et la clé Run ; ne touche pas à `Enabled`).
 
 ## Fichiers
 
@@ -193,6 +198,7 @@ src\SoundIconHider.ico                 icône multi-tailles (16 à 256 px)
 assets\appicon.png                     source 1024 px de l'icône
 tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
+tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 CHANGELOG.md                           historique des versions et erreurs/problèmes

@@ -5,13 +5,18 @@ setlocal
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
-if not defined VCINSTALLDIR (
-  call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
-  if errorlevel 1 (
-    echo vcvars64.bat introuvable
-    exit /b 1
-  )
+if defined VCINSTALLDIR goto :have_vc
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" (
+  for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
 )
+if defined VSPATH call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" >nul
+if not defined VCINSTALLDIR if exist "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+if not defined VCINSTALLDIR (
+  echo vcvars64.bat introuvable : installez Visual Studio Build Tools avec la charge de travail C++ x64.
+  exit /b 1
+)
+:have_vc
 
 if not exist build mkdir build
 if not exist bin mkdir bin

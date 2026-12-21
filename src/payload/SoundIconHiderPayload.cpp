@@ -128,6 +128,57 @@ void WriteRegDword(const wchar_t* name, DWORD value) {
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_hookDone{false};
 std::mutex g_hookMutex;
+bool g_hookUnsupported = false;  // protégé par g_hookMutex
+
+// Écritures différées hors du loader lock (notification de chargement DLL).
+std::mutex g_pendingMutex;
+bool g_pendingHookStatus = false;
+DWORD g_pendingHookPid = 0;
+DWORD g_pendingHookEarly = 0;
+std::vector<std::wstring> g_pendingLogs;
+
+void QueueLog(const wchar_t* fmt, ...) {
+    wchar_t msg[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(msg, _TRUNCATE, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    if (g_pendingLogs.size() < 64) {
+        g_pendingLogs.emplace_back(msg);
+    }
+}
+
+void QueueHookStatus(DWORD pid, bool early) {
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    g_pendingHookStatus = true;
+    g_pendingHookPid = pid;
+    g_pendingHookEarly = early ? 1 : 0;
+}
+
+void FlushPendingHook() {
+    bool hasStatus = false;
+    DWORD pid = 0;
+    DWORD early = 0;
+    std::vector<std::wstring> logs;
+    {
+        std::lock_guard<std::mutex> lock(g_pendingMutex);
+        if (g_pendingHookStatus) {
+            hasStatus = true;
+            pid = g_pendingHookPid;
+            early = g_pendingHookEarly;
+            g_pendingHookStatus = false;
+        }
+        logs.swap(g_pendingLogs);
+    }
+    if (hasStatus) {
+        WriteRegDword(L"HookPid", pid);
+        WriteRegDword(L"HookEarly", early);
+    }
+    for (const auto& line : logs) {
+        Log(L"%s", line.c_str());
+    }
+}
 
 struct VolumeEntry {
     winrt::weak_ref<FrameworkElement> iconView;
@@ -443,6 +494,16 @@ void RememberVolumeEntry(FrameworkElement iconView) {
     g_entries.push_back({winrt::make_weak(iconView)});
 }
 
+bool IsRememberedVolumeEntry(FrameworkElement iconView) {
+    std::lock_guard<std::mutex> lock(g_entriesMutex);
+    for (const auto& e : g_entries) {
+        if (e.iconView.get() == iconView) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ApplyControlCenterButtonIconStyle(FrameworkElement iconView) {
     FrameworkElement contentGrid = nullptr;
 
@@ -472,11 +533,13 @@ void ApplyControlCenterButtonIconStyle(FrameworkElement iconView) {
         return;
     }
 
-    if (!IsVolumeGlyph(innerTextBlock.Text())) {
+    const bool volumeGlyph = IsVolumeGlyph(innerTextBlock.Text());
+    if (!volumeGlyph && !IsRememberedVolumeEntry(iconView)) {
         return;
     }
-
-    RememberVolumeEntry(iconView);
+    if (volumeGlyph) {
+        RememberVolumeEntry(iconView);
+    }
 
     bool hide = g_enabled.load();
     bool hidden = textIconContent.Visibility() == Visibility::Collapsed;
@@ -650,16 +713,9 @@ VOID NTAPI DllNotificationCallback(ULONG reason,
 
 void HookSystemTray(HMODULE module, bool early) {
     std::lock_guard<std::mutex> lock(g_hookMutex);
-    if (g_hookDone.load()) {
+    if (g_hookDone.load() || g_hookUnsupported) {
         return;
     }
-    g_hookDone.store(true);
-
-    // Publié pour l'agent : distingue un hook posé avant la création des
-    // icônes (early=1) d'un hook posé trop tard (early=0, icônes existantes
-    // non masquées → l'agent redémarre explorer).
-    WriteRegDword(L"HookPid", GetCurrentProcessId());
-    WriteRegDword(L"HookEarly", early ? 1 : 0);
 
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(module);
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(
@@ -669,29 +725,38 @@ void HookSystemTray(HMODULE module, bool early) {
 
     if (timeDateStamp != kExpectedTimeDateStamp ||
         sizeOfImage != kExpectedSizeOfImage) {
-        Log(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
-            timeDateStamp, sizeOfImage);
+        g_hookUnsupported = true;
+        QueueLog(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
+                 timeDateStamp, sizeOfImage);
         return;
     }
 
     BYTE* target = reinterpret_cast<BYTE*>(module) + kIconViewCtorRva;
     if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
-        Log(L"Prologue inattendu à RVA %X", kIconViewCtorRva);
+        g_hookUnsupported = true;
+        QueueLog(L"Prologue inattendu à RVA %X", kIconViewCtorRva);
         return;
     }
 
     MH_STATUS status = MH_CreateHook(target, reinterpret_cast<LPVOID>(&IconViewCtorHook),
                                      reinterpret_cast<LPVOID*>(&g_iconViewCtorOriginal));
     if (status != MH_OK) {
-        Log(L"MH_CreateHook a échoué: %d", static_cast<int>(status));
+        QueueLog(L"MH_CreateHook a échoué: %d", static_cast<int>(status));
         return;
     }
     status = MH_EnableHook(target);
     if (status != MH_OK) {
-        Log(L"MH_EnableHook a échoué: %d", static_cast<int>(status));
+        MH_RemoveHook(target);
+        QueueLog(L"MH_EnableHook a échoué: %d", static_cast<int>(status));
         return;
     }
-    Log(L"Hook IconView::IconView installé (%p)", target);
+
+    // Statut publié seulement une fois le hook réellement actif (différé hors
+    // du loader lock) : distingue un hook précoce (early=1) d'un hook tardif
+    // (early=0, icônes existantes non masquées → l'agent redémarre explorer).
+    g_hookDone.store(true);
+    QueueHookStatus(GetCurrentProcessId(), early);
+    QueueLog(L"Hook IconView::IconView installé (%p)", target);
 }
 
 // ---------------------------------------------------------------------------
@@ -700,6 +765,7 @@ void HookSystemTray(HMODULE module, bool early) {
 DWORD WINAPI SettingsWatcherThread(LPVOID) {
     DWORD lastKick = ReadRegDword(L"Kick", 0);
     for (;;) {
+        FlushPendingHook();
         HKEY key = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, kRegSubKey, 0,
                           KEY_NOTIFY | KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
@@ -721,7 +787,7 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
                 PostReapply();
             }
 
-            WaitForSingleObject(event, 2000);
+            WaitForSingleObject(event, 250);
             CloseHandle(event);
             RegCloseKey(key);
         } else {
@@ -729,7 +795,7 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
             if (previous) {
                 PostReapply();
             }
-            Sleep(1000);
+            Sleep(250);
         }
     }
     return 0;

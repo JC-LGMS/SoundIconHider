@@ -94,6 +94,8 @@ struct App {
     HBRUSH cardBrush = nullptr;
     HBRUSH agentBrush = nullptr;
     HBRUSH payloadBrush = nullptr;
+    HICON iconBig = nullptr;
+    HICON iconSmall = nullptr;
     bool richEdit = false;
     Theme theme;
     int themeMode = 0;
@@ -411,7 +413,11 @@ bool SetAutostart(bool enable) {
         LONG res = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
         return res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND;
     }
-    std::wstring cmd = L"\"" + ModulePath(L"SoundIconHiderAgent.exe") + L"\"";
+    const std::wstring agent = ModulePath(L"SoundIconHiderAgent.exe");
+    if (GetFileAttributesW(agent.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    const std::wstring cmd = L"\"" + agent + L"\"";
     return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ,
                            cmd.c_str(),
                            static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))) ==
@@ -1404,6 +1410,32 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (newDpi > 0 && newDpi != g.dpi) {
             g.dpi = newDpi;
             RecreateAppFonts();
+            HINSTANCE inst = reinterpret_cast<HINSTANCE>(
+                GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
+            if (HICON bigIcon = reinterpret_cast<HICON>(LoadImageW(
+                    inst, MAKEINTRESOURCEW(1), IMAGE_ICON, Px(32), Px(32),
+                    LR_DEFAULTCOLOR))) {
+                HICON old = reinterpret_cast<HICON>(SetClassLongPtrW(
+                    hwnd, GCLP_HICON, reinterpret_cast<LONG_PTR>(bigIcon)));
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+                             reinterpret_cast<LPARAM>(bigIcon));
+                g.iconBig = bigIcon;
+                if (old) {
+                    DestroyIcon(old);
+                }
+            }
+            if (HICON smallIcon = reinterpret_cast<HICON>(LoadImageW(
+                    inst, MAKEINTRESOURCEW(1), IMAGE_ICON, Px(16), Px(16),
+                    LR_DEFAULTCOLOR))) {
+                HICON old = reinterpret_cast<HICON>(SetClassLongPtrW(
+                    hwnd, GCLP_HICONSM, reinterpret_cast<LONG_PTR>(smallIcon)));
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+                             reinterpret_cast<LPARAM>(smallIcon));
+                g.iconSmall = smallIcon;
+                if (old) {
+                    DestroyIcon(old);
+                }
+            }
             InvalidateRect(hwnd, nullptr, TRUE);
         }
         const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
@@ -1472,7 +1504,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 InvalidateRect(hwnd, nullptr, FALSE);
                 Refresh();
             } else {
-                ShowError(L"Impossible de modifier la clé de démarrage automatique.");
+                ShowError(L"Impossible de modifier la clé de démarrage automatique (agent introuvable ou accès refusé).");
             }
         } else if (HIWORD(wParam) == BN_CLICKED &&
                    LOWORD(wParam) >= kIdThemeAuto &&
@@ -1636,8 +1668,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         return 1;
     }
 
-    WriteDword(L"Log", 1);
-
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -1645,12 +1675,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kWindowClass;
-    wc.hIcon = reinterpret_cast<HICON>(
+    g.iconBig = reinterpret_cast<HICON>(
         LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, Px(32), Px(32),
                    LR_DEFAULTCOLOR));
-    wc.hIconSm = reinterpret_cast<HICON>(
+    g.iconSmall = reinterpret_cast<HICON>(
         LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, Px(16), Px(16),
                    LR_DEFAULTCOLOR));
+    wc.hIcon = g.iconBig;
+    wc.hIconSm = g.iconSmall;
     if (!RegisterClassExW(&wc)) {
         GdiplusShutdown(gdiplusToken);
         return 1;

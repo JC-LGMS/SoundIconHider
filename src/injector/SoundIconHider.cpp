@@ -23,8 +23,6 @@
 #include <cstdarg>
 #include <cwchar>
 #include <string>
-#include <vector>
-#include <algorithm>
 
 #ifdef AGENT
 #define ENTRY_NAME AgentMain
@@ -172,6 +170,7 @@ bool InjectDll(DWORD pid, const std::wstring& dllPath) {
     }
 
     bool ok = false;
+    bool freeRemote = true;
     SIZE_T bytes = (dllPath.size() + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(process, nullptr, bytes,
                                   MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -201,6 +200,11 @@ bool InjectDll(DWORD pid, const std::wstring& dllPath) {
                     DWORD moduleBase = 0;
                     GetExitCodeThread(thread, &moduleBase);
                     CloseHandle(thread);
+                    if (wait != WAIT_OBJECT_0) {
+                        // Le thread distant peut encore lire le chemin dans
+                        // remote : ne pas libérer ce bloc (fuite bornée).
+                        freeRemote = false;
+                    }
                     if (wait != WAIT_OBJECT_0 || moduleBase == 0) {
                         WriteDword(L"LastInjectStep", 5);
                         WriteDword(L"LastInjectError",
@@ -213,7 +217,9 @@ bool InjectDll(DWORD pid, const std::wstring& dllPath) {
                 }
             }
         }
-        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        if (freeRemote) {
+            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        }
     }
     CloseHandle(process);
     return ok;
@@ -285,6 +291,7 @@ int AgentMain() {
     int injectAttempts = 0;
     int restarts = 0;
     ULONGLONG lastRestart = 0;
+    bool gaveUp = false;
 
     for (;;) {
         if (ReadDword(L"Enabled") == 0) {
@@ -304,6 +311,7 @@ int AgentMain() {
                      lastPid, ReadDword(L"AppliedPid"));
             lastPid = pid;
             injectTime = NowMs();
+            gaveUp = false;
             // Payload déjà actif et icône déjà masquée (ex. on relancé alors
             // que le payload tourne encore dans explorer) : on lui demande
             // juste de republier son état, sans toucher aux valeurs partagées.
@@ -329,7 +337,8 @@ int AgentMain() {
 
         if (ReadDword(L"AppliedPid") == pid) {
             restarts = 0;
-            Sleep(100);
+            gaveUp = false;
+            Sleep(500);
             continue;
         }
 
@@ -364,8 +373,13 @@ int AgentMain() {
             lastPid = 0;
             continue;
         }
-
-        Sleep(100);
+        if (shouldRestart && restarts >= 2 && !gaveUp) {
+            gaveUp = true;
+            AgentLog(L"abandon apres 2 redemarrages : icone non masquee "
+                     L"(hookPid=%lu hookEarly=%lu)",
+                     hookPid, hookEarly);
+        }
+        Sleep(gaveUp ? 1000 : 100);
     }
 
     CloseHandle(mutex);
@@ -422,16 +436,33 @@ int CmdOn(bool enableLog) {
         return 2;
     }
 
-    WriteDword(L"Enabled", 1);
+    const DWORD previousEnabled = ReadDword(L"Enabled", 0);
+    const DWORD previousLog = ReadDword(L"Log", 0);
+    const bool hadRunEntry = HasRunEntry();
+    if (!WriteDword(L"Enabled", 1)) {
+        wprintf(L"Impossible d'écrire le réglage Enabled.\n");
+        return 2;
+    }
     if (enableLog) {
         WriteDword(L"Log", 1);
     }
     if (!WriteRunEntry()) {
         wprintf(L"Impossible d'écrire la clé Run.\n");
+        WriteDword(L"Enabled", previousEnabled);
+        if (enableLog) {
+            WriteDword(L"Log", previousLog);
+        }
         return 2;
     }
     if (!LaunchAgent()) {
         wprintf(L"Impossible de lancer l'agent.\n");
+        WriteDword(L"Enabled", previousEnabled);
+        if (enableLog) {
+            WriteDword(L"Log", previousLog);
+        }
+        if (!hadRunEntry) {
+            DeleteRunEntry();
+        }
         return 2;
     }
 

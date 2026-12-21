@@ -24,9 +24,11 @@ $hits = @()
 foreach ($el in $all) {
   $name = $el.Current.Name
   $aid = $el.Current.AutomationId
-  # Exclut EarTrumpet / autres applis tierces : seule l'icône système Windows
-  # (nom commençant par "Volume") nous intéresse.
-  if ($name -match '^Volume\b' -and $name -notmatch '^EarTrumpet') {
+if ($el.Current.ClassName -eq 'SystemTray.OmniButtonCenter' -and
+    $el.Current.AutomationId -eq 'SystemTrayIcon' -and
+    $name -match '^Volume\b') {
+    # Filtre limité au bouton système Windows (évite les applis tierces) ;
+    # le nom accessible reste sensible à la langue de Windows (FR/EN).
     $hits += [pscustomobject]@{
       Name = $name
       Type = $el.Current.ControlType.ProgrammaticName

@@ -15,8 +15,10 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ❌ **Non testé** : changement de mise à l'échelle à chaud via les Paramètres
   Windows (le même `WM_DPICHANGED` est déjà validé par déplacement entre les
   deux écrans).
-- ⚠️ **Icône de barre de titre** : elle n'est pas rechargée lors d'un
-  changement d'écran/DPI (léger flou possible, purement cosmétique).
+- ⚠️ **Hook précoce sous loader lock** : l'installation MinHook dans la
+  notification de chargement de `SystemTray.dll` reste sous loader lock (nécessaire
+  pour précéder la création des icônes) ; les écritures registre/journal sont,
+  elles, différées hors de ce verrou.
 - ⚠️ **Journaux > 16 Mo** : non affichés dans l'interface (lecture complète en
   mémoire, 250 dernières lignes seulement).
 - ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
@@ -34,6 +36,76 @@ Toutes les dates sont au format AAAA-MM-JJ.
   faire `off` + redémarrer explorer avant de recompiler.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
+
+## 2026-12-21 — Corrections d'audit
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — bloc distant libéré trop tôt** (`SoundIconHider.cpp`) : en cas
+  de timeout (5 s) du thread distant d'injection, `VirtualFreeEx` libérait le
+  chemin pendant que `LoadLibraryW` pouvait encore le lire (crash explorer).
+  → Libération uniquement si le thread est terminé ; sinon allocation laissée
+  en place (fuite bornée).
+- ⚠️ **Corrigé — hook déclaré avant validation** (`SoundIconHiderPayload.cpp`) :
+  `HookPid`/`HookEarly` étaient écrits et `g_hookDone` posé avant les contrôles
+  de version/prologue et `MH_CreateHook`/`MH_EnableHook` ; en cas d'échec,
+  `status` affichait « hooké oui (précoce) » et l'agent attendait 15 s.
+  → Statut publié après `MH_EnableHook` réussi, `MH_RemoveHook` sur échec
+  d'activation, drapeau « non prise en charge » distinct.
+- ⚠️ **Corrigé — écritures registre/journal sous loader lock** : la
+  notification de chargement DLL écrivait le registre et le journal.
+  → Statut du hook et messages mis en file puis publiés par
+  `SettingsWatcherThread` hors loader lock (réveil toutes les 250 ms).
+- ⚠️ **Corrigé — icône bloquée masquée après `off`** : si le glyphe courant
+  n'était plus reconnu, la restauration sortait avant de réafficher l'icône.
+  → Les entrées déjà mémorisées sont restaurées même si le glyphe n'est plus
+  reconnu.
+- ⚠️ **Corrigé — l'interface réactivait `Log=1` à chaque ouverture** :
+  `log off` était annulé par l'ouverture de la GUI. → Écriture supprimée ;
+  l'interface conserve le réglage `Log` (une activation via l'interface passe
+  toujours `on --log`).
+- ⚠️ **Corrigé — `on` laissait un état partiel en cas d'échec** : `Enabled=1`,
+  `Log` et la clé Run étaient conservés si `WriteRunEntry`/`LaunchAgent`
+  échouait. → Valeurs précédentes restaurées et clé Run retirée si elle
+  n'existait pas.
+- ⚠️ **Corrigé — interrupteur GUI « Démarrer avec Windows » sans contrôle de
+  l'agent** : la clé Run pouvait pointer vers un exécutable absent. → Même
+  contrôle d'existence que le CLI ajouté dans `SetAutostart`.
+- ⚠️ **Corrigé — `build.cmd` dépendait d'un chemin VS 2019 en dur** :
+  détection via `vswhere.exe` (dernière installation avec outils C++ x64),
+  repli sur le chemin Visual Studio 2019 Build Tools.
+- ⚠️ **Corrigé — absence de tests automatisés** : ajout de
+  `tools\smoke_test.ps1` (options CLI, codes d'erreur, sauvegarde/restauration
+  de `Log`, `GuiTheme` et de la clé Run ; ne touche pas à `Enabled`).
+- ⚠️ **Corrigé — abandon silencieux de l'agent** : ajout d'une ligne de
+  journal « abandon apres 2 redemarrages » et ralentissement de la boucle
+  après abandon.
+- ⚠️ **Corrigé — sondage 10 Hz de l'agent** : sommeil porté à 500 ms en état
+  stable (1000 ms après abandon).
+- ⚠️ **Corrigé — icône de barre de titre non rechargée au changement de DPI** :
+  rechargement des icônes 32/16 px et mise à jour classe/fenêtre dans
+  `WM_DPICHANGED`.
+- ⚠️ **Corrigé — `check_volume_icon.ps1` trop large** : filtre limité au
+  bouton système Windows (`Class=SystemTray.OmniButtonCenter`,
+  `AutomationId=SystemTrayIcon`) ; le nom accessible « Volume » reste sensible
+  à la langue (FR/EN).
+- ⚠️ **Corrigé — includes morts** : `<vector>` et `<algorithm>` retirés de
+  `SoundIconHider.cpp`.
+- ⚠️ **Limite résiduelle** : l'installation MinHook elle-même reste effectuée
+  sous loader lock (nécessaire pour un hook précoce).
+
+### Tests
+
+- Build OK via `build.cmd` (détection `vswhere`).
+- `tools\smoke_test.ps1` : 16 vérifications OK (options `theme`/`log`/
+  `autostart`, `status`, codes d'erreur 2).
+- Nouveau payload chargé dans un explorer neuf : `on --log` masque l'icône,
+  `HookPid`/`HookEarly` publiés et journal « Hook IconView::IconView
+  installé » présent ; `status` confirme hook précoce et icône masquée.
+- GUI ouverte avec `Log=0` : `Log` reste à 0 et bandeau « Journaux désactivés
+  (Log=0) » affiché ; `log on` rétablit l'affichage.
+- Déplacement GUI vers l'écran secondaire (96 DPI) puis retour (120 DPI) :
+  redimensionnement et icônes rechargés sans erreur.
 
 ## 2026-12-21 — Optimisation du rafraîchissement des journaux
 
