@@ -83,6 +83,19 @@ struct Theme {
     COLORREF switchKnob = RGB(92, 92, 92);
 };
 
+struct StatusInfo {
+    DWORD enabled = 0;
+    DWORD pid = 0;
+    DWORD applied = 0;
+    DWORD hookPid = 0;
+    DWORD hookEarly = 0;
+    bool agent = false;
+
+    bool masked() const {
+        return pid != 0 && applied == pid;
+    }
+};
+
 struct App {
     HWND window = nullptr;
     HWND toggle = nullptr;
@@ -130,6 +143,7 @@ struct App {
     };
     LogStamp agentStamp;
     LogStamp payloadStamp;
+    StatusInfo status;
     std::wstring lastStatusKey;
 };
 
@@ -158,19 +172,6 @@ struct LayoutRects {
     RECT logAgent{};
     RECT logPayloadLabel{};
     RECT logPayload{};
-};
-
-struct StatusInfo {
-    DWORD enabled = 0;
-    DWORD pid = 0;
-    DWORD applied = 0;
-    DWORD hookPid = 0;
-    DWORD hookEarly = 0;
-    bool agent = false;
-
-    bool masked() const {
-        return pid != 0 && applied == pid;
-    }
 };
 
 int Px(int value) {
@@ -989,7 +990,7 @@ void PaintWindow(HWND hwnd) {
     HGDIOBJ oldBitmap = SelectObject(mem, bitmap);
 
     const LayoutRects layout = ComputeLayout(width, height);
-    const StatusInfo status = ReadStatus();
+    const StatusInfo& status = g.status;
 
     {
         Graphics graphics(mem);
@@ -1168,10 +1169,11 @@ void PaintWindow(HWND hwnd) {
 // ---------------------------------------------------------------------------
 // État et actions
 // ---------------------------------------------------------------------------
-void SetButtonText(HWND button, const std::wstring& text) {
+void SetButtonText(HWND button, const wchar_t* text) {
     wchar_t oldText[256];
-    if (GetWindowTextW(button, oldText, 256) == 0 || text != oldText) {
-        SetWindowTextW(button, text.c_str());
+    if (GetWindowTextW(button, oldText, 256) == 0 ||
+        wcscmp(oldText, text) != 0) {
+        SetWindowTextW(button, text);
     }
 }
 
@@ -1180,7 +1182,8 @@ void Refresh() {
         return;
     }
 
-    const StatusInfo status = ReadStatus();
+    g.status = ReadStatus();
+    const StatusInfo& status = g.status;
 
     // Répercute un changement de la clé Run fait par le CLI (autostart on/off)
     // quand aucune opération on/off de l'interface n'est en cours.
@@ -1235,9 +1238,8 @@ void Refresh() {
         if (text == last) {
             return;
         }
-        const std::wstring previous = last;
+        UpdateLogControl(edit, last, text, baseBg);
         last = text;
-        UpdateLogControl(edit, previous, text, baseBg);
     };
     const std::wstring dir = LogDir();
     const std::wstring agentPath = dir.empty() ? L"" : dir + L"\\agent.log";
@@ -1268,10 +1270,10 @@ void RefreshTheme() {
     ApplyDarkLogScrollBars(g.logAgent);
     ApplyDarkLogScrollBars(g.logPayload);
     ApplyDarkTitleBar(g.window);
-    // Force la reconstruction des journaux avec les nouvelles couleurs.
+    // Force la reconstruction des journaux avec les nouvelles couleurs
+    // (le Refresh qui suit repeint tout).
     g.lastAgentLog.clear();
     g.lastPayloadLog.clear();
-    Refresh();
     InvalidateRect(g.window, nullptr, TRUE);
     InvalidateRect(g.toggle, nullptr, TRUE);
     InvalidateRect(g.autostart, nullptr, TRUE);
@@ -1295,7 +1297,6 @@ void RefreshLanguage() {
     g.payloadStamp.valid = false;
     g.lastAgentLog.clear();
     g.lastPayloadLog.clear();
-    Refresh();
     InvalidateRect(g.window, nullptr, TRUE);
     for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
                         g.themeDark, g.langAuto, g.langFr, g.langEn}) {
@@ -1705,6 +1706,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (mode != g.themeMode) {
                 WriteDword(L"GuiTheme", static_cast<DWORD>(mode));
                 RefreshTheme();
+                Refresh();
             }
         } else if (HIWORD(wParam) == BN_CLICKED &&
                    LOWORD(wParam) >= kIdLangAuto &&
@@ -1722,6 +1724,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                               L"ImmersiveColorSet") == 0) {
             RefreshLanguage();
             RefreshTheme();
+            Refresh();
         }
         return 0;
     case WM_TIMER:

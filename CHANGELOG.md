@@ -37,6 +37,31 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Optimisation de la peinture et du rafraîchissement
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — statut système relu à chaque peinture** : `PaintWindow`
+  appelait `ReadStatus()` (`FindWindowW`, `OpenMutex`, 4 lectures registre) à
+  chaque `WM_PAINT`, y compris pendant un redimensionnement continu.
+  → Statut mis en cache dans `g.status` par `Refresh()` (timer 500 ms) et
+  réutilisé par la peinture.
+- ⚠️ **Corrigé — double `Refresh()`** lors d'un changement de thème ou de
+  langue : `RefreshTheme()`/`RefreshLanguage()` appelaient `Refresh()` puis
+  l'appelant le refaisait aussitôt. → `Refresh()` retiré des deux fonctions,
+  appelé une seule fois par les gestionnaires concernés.
+- ⚠️ **Corrigé — allocations inutiles à chaque tick** : `SetButtonText`
+  construisait huit `std::wstring` par cycle de 500 ms et `setLog` copiait
+  l'ancien journal complet avant mise à jour. → `SetButtonText` compare
+  directement en `wchar_t*` (`wcscmp`) ; `UpdateLogControl` lit l'ancien texte
+  avant remplacement sans copie intermédiaire.
+
+### Tests
+
+- Build OK, `test_log_classifier.exe` 32 cas OK, `smoke_test.ps1` 24/24 OK.
+- GUI : clics `Clair`, `EN`, `Auto`, `Auto` (langue) → thème/langue appliqués
+  et statut revenu à `auto` ; interface relancée sans erreur.
+
 ## 2026-12-21 — Corrections du troisième audit
 
 ### ⚠️ Erreurs et problèmes
