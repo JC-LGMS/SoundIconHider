@@ -1,0 +1,267 @@
+# Changelog — SoundIconHider
+
+Toutes les dates sont au format AAAA-MM-JJ.
+
+> **⚠️ Convention** : dans chaque version, la rubrique **« Erreurs et
+> problèmes »** apparaît en premier et signale clairement ce qui a cassé,
+> régressé ou reste limité (✅ corrigé, ⚠️ limite ouverte, ❌ non testé).
+
+## ⚠️ Problèmes connus (état actuel)
+
+- ❌ **Non testé** : redémarrage complet de Windows (seule la clé Run et un
+  explorer neuf ont été simulés) et autre compte utilisateur.
+- ❌ **Non testé** : débranchement physique d'un écran (comportement de
+  secours simulé par une position hors écran et une taille trop grande).
+- ❌ **Non testé** : changement de mise à l'échelle à chaud via les Paramètres
+  Windows (le même `WM_DPICHANGED` est déjà validé par déplacement entre les
+  deux écrans).
+- ⚠️ **Icône de barre de titre** : elle n'est pas rechargée lors d'un
+  changement d'écran/DPI (léger flou possible, purement cosmétique).
+- ⚠️ **Journaux > 16 Mo** : non affichés dans l'interface (lecture complète en
+  mémoire, 250 dernières lignes seulement).
+- ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
+  session en cours, mais plus automatiquement au prochain logon tant que
+  l'agent n'est pas relancé.
+- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll`
+  2610.23000.0 (Windows 11 26H2, build 26300.10253). Avec une autre version,
+  le hook refuse de s'installer et l'icône n'est pas masquée.
+- ⚠️ **Antivirus/EDR** : l'injection de DLL dans `explorer.exe` peut être
+  signalée (comportement de type injecteur générique).
+- ⚠️ **Recompilation** : `SoundIconHiderGui.exe` et `SoundIconHiderAgent.exe`
+  en cours d'exécution verrouillent leur fichier (LNK1104), et
+  `SoundIconHiderPayload.dll` chargée dans explorer ne peut pas être écrasée
+  (nouveau fichier écrit en `.new`). Fermer l'interface, arrêter l'agent et
+  faire `off` + redémarrer explorer avant de recompiler.
+- ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
+  la ligne.
+
+## 2026-12-21 — Suppression du scintillement au redimensionnement
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — scintillement des interrupteurs/boutons/journaux** lors
+  d'un redimensionnement continu (script AHK, glisser de bord) : chaque
+  `WM_SIZE` déplaçait les 7 contrôles un par un avec `MoveWindow(..., TRUE)`
+  (repeinture immédiate de chacun) puis repeignait la fenêtre, et les boutons
+  owner-draw laissaient le fond système s'afficher avant `WM_DRAWITEM`.
+  → Déplacement groupé `BeginDeferWindowPos`/`DeferWindowPos` avec
+  `SWP_NOREDRAW`, puis une seule invalidation
+  `RedrawWindow(RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE)` ; les cinq
+  boutons owner-draw sont sous-classés pour renvoyer 1 à `WM_ERASEBKGND`
+  (plus de fond clair système avant le dessin).
+
+### Tests
+
+- Rafale de 9 redimensionnements rapprochés (650×800 à 820×1000 px) :
+  mise en page finale correcte (capture contrôlée), interrupteurs et segments
+  de thème toujours cliquables (clic `Clair` puis `Auto` → `GuiTheme=1` puis
+  `0`), journaux et barres de défilement intacts.
+
+## 2026-12-21 — Thème clair/sombre et couleur d'accentuation système
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — thème unique figé** : l'interface n'avait qu'une palette
+  claire et un accent bleu fixe `#0067C0`, sans suivi du réglage Windows.
+  → Palettes claire et sombre complètes, mode `Auto` (réglage Windows
+  `AppsUseLightTheme`) ou choix manuel `Clair`/`Sombre` mémorisé
+  (`GuiTheme`), mise à jour à chaud (`WM_SETTINGCHANGE` « ImmersiveColorSet »
+  + vérification toutes les 500 ms).
+- ⚠️ **Corrigé — barre de titre figée (ne suivait pas le thème)** :
+  `GetModuleHandleW(L"dwmapi.dll")` renvoyait `NULL` (DLL non chargée dans le
+  processus), donc `DwmSetWindowAttribute` n'était jamais appelé — ni pour la
+  barre de titre, ni pour les coins arrondis. → chargement explicite via
+  `LoadLibraryW` dans `SetDwmAttribute`, barre de titre sombre/clair mise à
+  jour à chaud dans les deux sens (`DWMWA_USE_IMMERSIVE_DARK_MODE`).
+- ⚠️ **Corrigé — interrupteurs non repeints à la volée** : lors d'un
+  changement de thème système/auto ou d'accent sans clic sur un contrôle,
+  les boutons owner-draw (interrupteurs, segments de thème) pouvaient garder
+  leurs anciennes couleurs ; `RefreshTheme` les invalide désormais
+  explicitement (`g.toggle`, `g.autostart`, segments).
+- ⚠️ **Corrigé — barres de défilement RichEdit blanches en thème sombre**
+  (repéré à la première capture) : `SetWindowTheme(..., "DarkMode_Explorer")`
+  appliqué aux zones de journaux en thème sombre, `Explorer` en thème clair.
+- ⚠️ **Corrigé — accent non repris du système** : lecture de
+  `HKCU\...\Explorer\Accent\AccentColorMenu` (repli `ColorizationColor` du
+  DWM, sinon `#0067C0`), éclairci de 22 % en thème sombre pour la lisibilité
+  et appliqué aux interrupteurs, au segment sélectionné, au focus et à
+  l'indicateur d'opération.
+- ⚠️ **Limite** : l'icône de barre de titre n'est toujours pas rechargée lors
+  d'un changement de thème/DPI (cosmétique).
+- ❌ **Non testé via l'UI Windows** : les bascules système ont été simulées
+  en modifiant temporairement `AppsUseLightTheme` et `AccentColorMenu` dans le
+  registre (valeurs d'origine restaurées et contrôlées), pas via les
+  Paramètres Windows.
+
+### Ajouts
+
+- Carte « Thème » avec contrôle segmenté `Auto` | `Clair` | `Sombre` et
+  sous-titre indiquant le mode effectif ; couleur de texte sur accent
+  choisie selon la luminance (blanc ou foncé).
+- Journaux d'erreurs/avertissements recolorés pour les deux thèmes (texte
+  clair sur fond sombre en mode sombre), zones Agent/Payload adaptées
+  (bleu nuit / violet nuit).
+
+### Tests
+
+- Mode `Auto` sur système sombre (`AppsUseLightTheme=0`) : capture sombre
+  conforme (accent violet, barres de défilement sombres) ; passage temporaire
+  de `AppsUseLightTheme` à `1` → bascule clair à chaud ; retour à `0` →
+  sombre.
+- Clic `Clair` (`GuiTheme=1`) → thème clair, barre de titre claire ; clic
+  `Sombre`/`Auto` (`GuiTheme=0`) → thème sombre à chaud, barre de titre
+  sombre ; fermeture/réouverture → reste sur le thème choisi.
+- Comparaison pixel à pixel entre bascule à chaud et lancement direct (clair
+  et sombre) : seuls les pixels du curseur de focus sur le segment de thème
+  diffèrent (≈ 230 px), aucun élément resté dans l'ancien thème.
+- Accent temporaire bleu (`AccentColorMenu=0xFFD47800`) → interrupteurs et
+  segment sélectionné bleus ; restauration de la valeur d'origine → accent
+  violet rétabli.
+- Erreur et avertissement injectés dans `agent.log` en thème sombre :
+  contraste vérifié sur capture, journaux d'origine restaurés.
+
+## 2026-12-21 — Mise en évidence des erreurs dans les journaux
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — erreurs noyées dans les journaux** : les journaux affichés
+  dans l'interface étaient en texte uniforme ; un échec d'injection
+  (`-> echec`), un hook impossible (`MH_CreateHook a échoué`,
+  `SystemTray.dll non prise en charge`, `Prologue inattendu`) ou un élément
+  XAML introuvable ne ressortait pas. → Les zones de journaux passent en
+  **RichEdit** (`msftedit.dll`) :
+  - **Erreurs** : rouge gras sur fond rosé (`injection ... -> echec`,
+    `échou`, `non prise en charge`, `prologue inattendu`, `introuvable`,
+    redémarrage avec `noHook=1` ou `timeout=1`).
+  - **Avertissements** : orange foncé gras sur fond ambré (`restart explorer`
+    pour hook tardif, `WrapGrid non géré`, `enfant non géré`,
+    `pas d'ItemsControl`).
+  - Repli automatique en `EDIT` texte brut si `msftedit.dll` est absent.
+- ⚠️ **Limite** : une panne silencieuse sans ligne de journal (agent arrêté,
+  explorateur sans payload) reste visible uniquement dans la grille d'état
+  (`Agent : Arrêté`, `Icône Volume : Visible`), pas dans les journaux.
+
+### Ajouts
+
+- Classification des lignes (`ClassifyLogLine`) et rendu coloré par ligne
+  dans les deux zones Agent et Payload, fond de contrôle conservé, sélection
+  et copie toujours possibles (lecture seule).
+
+### Tests
+
+- Lignes d'erreur/avertissement de test ajoutées aux journaux réels (échec
+  d'injection, redémarrages `lateHook`/`noHook`, DLL non prise en charge,
+  élément introuvable, `MH_CreateHook a échoué`, `WrapGrid non géré`) :
+  capture contrôlée, couleurs et lisibilité conformes ; journaux d'origine
+  restaurés → retour au style normal.
+- Déplacement sur l'écran secondaire (96 DPI) puis retour au principal
+  (120 DPI) : journaux RichEdit correctement remis à l'échelle.
+
+## 2026-12-21 — Interface : finitions, mémoire et DPI par écran
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — DPI mixte non géré** : l'interface n'était que « system DPI
+  aware » et ne traitait pas `WM_DPICHANGED` (texte flou ou taille figée en
+  changeant d'écran, taille/position mémorisées avec un mauvais facteur).
+  → Passage en conscience **par moniteur v2**, recréation des polices et
+  redimensionnement sur le rectangle suggéré.
+- ⚠️ **Corrigé — position mémorisée en coordonnées logiques** : incorrecte
+  avec deux écrans de DPI différents. → Position en **pixels physiques**
+  (`GuiX`/`GuiY`), taille en unités 96 DPI du moniteur
+  (`GuiWidth`/`GuiHeight`).
+- ⚠️ **Corrigé — écran absent à la réouverture** : une position sur un écran
+  débranché pouvait placer la fenêtre hors champ. → `MonitorFromPoint(...,
+  MONITOR_DEFAULTTONEAREST)`, DPI et zone de travail du moniteur le plus
+  proche, recadrage de la position et de la taille.
+- ⚠️ **Corrigé — fenêtre trop large / zones vides** : largeur par défaut
+  ramenée à 440 DIP (550 px à 125 %), marges réduites de moitié,
+  interrupteurs 48×32, cartes resserrées, état en grille 3 × 2.
+- ⚠️ **Corrigé — en-tête en doublon** : icône et titre internes redondants
+  avec la barre de titre, supprimés.
+- ⚠️ **Corrigé — journaux peu lisibles** : un seul bloc mélangeait
+  `agent.log` et `payload.log`. → Deux zones distinctes et colorées (Agent en
+  bleu, Payload en violet), chacune avec son défilement automatique.
+- ⚠️ **Corrigé — position oubliée** : seule la taille était mémorisée. →
+  Position et taille restaurées à l'identique, sur l'écran d'origine.
+
+### Ajouts
+
+- Mémorisation de la position et de la taille de la fenêtre
+  (`HKCU\Software\SoundIconHider\GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`).
+- Support des deux écrans (principal 2560×1600 à 125 %, secondaire 1920×1080
+  à 100 %) : redimensionnement automatique 550×975 ↔ 440×780, taille logique
+  conservée (600×800 en 100 % → 750×1000 en 125 %).
+- Recadrage dans la zone de travail si la position ou la taille dépasse
+  l'écran restant.
+
+### Tests
+
+- Déplacement écran principal ↔ secondaire, redimensionnement, fermeture,
+  réouverture sur l'écran d'origine, position hors écran, taille géante,
+  valeurs effacées : OK, captures d'écran contrôlées aux deux échelles.
+- Icône Volume toujours masquée (`VOLUME ABSENT`) et interface laissée ouverte
+  sur l'écran principal.
+
+## 2026-12-21 — Interface graphique (Win32 puis GDI+)
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — `build.cmd` : `/DAGENT` perdu** sur la ligne de compilation
+  de `SoundIconHiderAgent.exe` : l'agent était compilé comme le CLI (sous-
+  système console au lieu de fenêtre). → Option restaurée.
+- ⚠️ **Corrigé — `Log` non pris en compte à chaud** par le payload : il fallait
+  redémarrer explorer. → `g_logEnabled` passé en `std::atomic<bool>` et relu
+  dans `SettingsWatcherThread`.
+- ⚠️ **Corrigé — journaux illisibles dans l'interface** : `agent.log` est en
+  UTF-8 avec BOM, `payload.log` en UTF-16LE sans BOM. → Décodage adapté
+  (détection BOM/motif UTF-16, repli UTF-8), conversion des fins de ligne.
+- ⚠️ **Corrigé — `SoundIconHider.exe on`/`off` écrasaient la clé Run** :
+  l'interface rétablit le choix de l'utilisateur après chaque opération.
+- ⚠️ **Corrigé — manifeste `.manifest` parasite** : manifeste Common Controls
+  embarqué via `/MANIFEST:EMBED`.
+
+### Ajouts
+
+- `SoundIconHiderGui.exe` : activer/désactiver, état détaillé, « Démarrer avec
+  Windows », journaux ; réutilise `SoundIconHider.exe on --log` / `off`.
+- Refonte GDI+ : cartes arrondies, interrupteurs dessinés, grille d'état,
+  journaux séparés, coins arrondis Windows 11, icône de l'application.
+- Icône multi-tailles (`src\SoundIconHider.ico`) intégrée aux trois exécutables.
+
+### Tests
+
+- Clics programmatiques sur les interrupteurs, contrôle de la clé Run, UIA
+  (`VOLUME ABSENT` / `VOLUME VISIBLE`), captures `PrintWindow`.
+
+## 2026-12-21 — Version initiale (CLI + agent + payload)
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Limite de version** : dépend de `SystemTray.dll` 2610.23000.0
+  (`TimeDateStamp` `0x6ADBF8AA`, `SizeOfImage` `0x204000`, RVA du constructeur
+  `IconView::IconView(void)` `0x3AE28`, prologue vérifié). En cas de mise à
+  jour Windows, le hook refuse de s'installer sans crash.
+- ⚠️ **Injection tardive** : si le payload arrive après le chargement de
+  `SystemTray.dll`, l'agent redémarre explorer (max 2 fois, espacées de 8 s)
+  pour injecter tôt (`HookEarly=1`).
+- ⚠️ **Risque antivirus/EDR** signalé dès la conception.
+
+### Ajouts
+
+- `SoundIconHider.exe` : `on [--log]`, `off`, `status` (HKCU uniquement, sans
+  élévation).
+- `SoundIconHiderAgent.exe` : agent résident, réinjection dans tout nouvel
+  explorer, démarrage automatique via `HKCU\...\Run`.
+- `SoundIconHiderPayload.dll` : hook MinHook 1.3.3 sur
+  `winrt::SystemTray::implementation::IconView::IconView(void)`, masquage du
+  `TextIconContent` Volume et recalcul du panneau `ControlCenterButton`
+  (adapté du mod Windhawk « taskbar-tray-system-icon-tweaks », GPL-3.0).
+- Build `build.cmd`, licence GPL-3.0-or-later, MinHook BSD 2-Clause, en-têtes
+  SPDX, `tools\check_volume_icon.ps1`, `tools\make_icon.py`, README.
+
+### Tests
+
+- `on` sur explorer neuf : 4,9 s ; `off` : ~0,14 s ; cycles répétés : ~0,14 s ;
+  réinjection après redémarrage manuel d'explorer : ~3 s ; simulation clé Run :
+  4,5 s ; stabilité > 2 min ; UIA et captures d'écran confirmées.

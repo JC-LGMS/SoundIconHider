@@ -1,0 +1,519 @@
+// SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SoundIconHider.cpp — CLI + agent qui injectent SoundIconHiderPayload.dll
+// dans explorer.exe (processus de la barre des tâches).
+//
+//   SoundIconHider.exe on        masque l'icône Volume (installe le démarrage auto)
+//   SoundIconHider.exe off       restaure l'icône et retire le démarrage auto
+//   SoundIconHider.exe status    affiche l'état
+//   SoundIconHiderAgent.exe      agent résident (démarrage auto / lancé par on)
+//
+// Tout se fait en tant qu'utilisateur normal (HKCU + processus du même
+// utilisateur) : aucune élévation n'est nécessaire.
+
+#include <windows.h>
+#include <tlhelp32.h>
+#include <fcntl.h>
+#include <io.h>
+
+#include <cstdio>
+#include <cstdarg>
+#include <cwchar>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+#ifdef AGENT
+#define ENTRY_NAME AgentMain
+#else
+#define ENTRY_NAME ConMain
+#endif
+
+namespace {
+
+constexpr wchar_t kRegSubKey[] = L"Software\\SoundIconHider";
+constexpr wchar_t kRunKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[] = L"SoundIconHider";
+constexpr wchar_t kMutexName[] = L"Local\\SoundIconHiderAgent";
+
+// ---------------------------------------------------------------------------
+// Utilitaires
+// ---------------------------------------------------------------------------
+std::wstring ModuleDir() {
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        return L"";
+    }
+    std::wstring s(path, n);
+    size_t slash = s.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? L"" : s.substr(0, slash + 1);
+}
+
+std::wstring PayloadPath() {
+    return ModuleDir() + L"SoundIconHiderPayload.dll";
+}
+
+std::wstring AgentPath() {
+    return ModuleDir() + L"SoundIconHiderAgent.exe";
+}
+
+DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
+    DWORD value = defaultValue;
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegSubKey, name, RRF_RT_REG_DWORD,
+                     &type, &value, &size) != ERROR_SUCCESS) {
+        return defaultValue;
+    }
+    return value;
+}
+
+bool WriteDword(const wchar_t* name, DWORD value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD,
+                           &value, sizeof(value)) == ERROR_SUCCESS;
+}
+
+DWORD FindTrayPid() {
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tray) {
+        return 0;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(tray, &pid);
+    return pid;
+}
+
+bool IsPayloadLoaded(DWORD pid) {
+    HANDLE snapshot =
+        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    if (Module32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szModule, L"SoundIconHiderPayload.dll") == 0) {
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+
+bool ProcessAlive(DWORD pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) {
+        return false;
+    }
+    DWORD wait = WaitForSingleObject(h, 0);
+    CloseHandle(h);
+    return wait == WAIT_TIMEOUT;
+}
+
+ULONGLONG NowMs() {
+    return GetTickCount64();
+}
+
+void AgentLog(const wchar_t* fmt, ...) {
+    if (ReadDword(L"Log") == 0) {
+        return;
+    }
+    wchar_t msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf_s(msg, _TRUNCATE, fmt, ap);
+    va_end(ap);
+
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
+        return;
+    }
+    std::wstring dir = std::wstring(base) + L"\\SoundIconHider";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring file = dir + L"\\agent.log";
+
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t line[640];
+    _snwprintf_s(line, _TRUNCATE, L"%02u:%02u:%02u.%03u %s\n", st.wHour,
+                 st.wMinute, st.wSecond, st.wMilliseconds, msg);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, file.c_str(), L"a, ccs=UTF-8") == 0 && f) {
+        fputws(line, f);
+        fclose(f);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Injection (CreateRemoteThread + LoadLibraryW, même utilisateur)
+// ---------------------------------------------------------------------------
+bool InjectDll(DWORD pid, const std::wstring& dllPath) {
+    if (GetFileAttributesW(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    HANDLE process = OpenProcess(
+        PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
+            PROCESS_VM_WRITE | PROCESS_VM_READ | SYNCHRONIZE,
+        FALSE, pid);
+    if (!process) {
+        WriteDword(L"LastInjectStep", 1);
+        WriteDword(L"LastInjectError", GetLastError());
+        return false;
+    }
+
+    bool ok = false;
+    SIZE_T bytes = (dllPath.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(process, nullptr, bytes,
+                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote) {
+        WriteDword(L"LastInjectStep", 2);
+        WriteDword(L"LastInjectError", GetLastError());
+    }
+    if (remote) {
+        bool written =
+            WriteProcessMemory(process, remote, dllPath.c_str(), bytes, nullptr) != FALSE;
+        if (!written) {
+            WriteDword(L"LastInjectStep", 3);
+            WriteDword(L"LastInjectError", GetLastError());
+        }
+        if (written) {
+            auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+                GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+            if (loadLibrary) {
+                HANDLE thread = CreateRemoteThread(process, nullptr, 0,
+                                                   loadLibrary, remote, 0, nullptr);
+                if (!thread) {
+                    WriteDword(L"LastInjectStep", 4);
+                    WriteDword(L"LastInjectError", GetLastError());
+                }
+                if (thread) {
+                    DWORD wait = WaitForSingleObject(thread, 5000);
+                    DWORD moduleBase = 0;
+                    GetExitCodeThread(thread, &moduleBase);
+                    CloseHandle(thread);
+                    if (wait != WAIT_OBJECT_0 || moduleBase == 0) {
+                        WriteDword(L"LastInjectStep", 5);
+                        WriteDword(L"LastInjectError",
+                                   wait == WAIT_OBJECT_0 ? moduleBase : wait);
+                    } else {
+                        ok = true;
+                        WriteDword(L"LastInjectStep", 0);
+                        WriteDword(L"LastInjectError", 0);
+                    }
+                }
+            }
+        }
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(process);
+    return ok;
+}
+
+// Tue le processus de la barre des tâches ; Windows (AutoRestartShell) le
+// relance seul, sinon on lance explorer.exe après un délai d'attente.
+bool RestartShell() {
+    DWORD oldPid = FindTrayPid();
+    if (oldPid) {
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, oldPid);
+        if (h) {
+            TerminateProcess(h, 1);
+            WaitForSingleObject(h, 3000);
+            CloseHandle(h);
+        }
+    }
+
+    // Laisser une chance à un éventuel redémarrage automatique, puis lancer
+    // explorer nous-mêmes (observé : TerminateProcess n'est pas relancé tout seul).
+    ULONGLONG start = NowMs();
+    while (NowMs() - start < 1200) {
+        Sleep(25);
+        DWORD pid = FindTrayPid();
+        if (pid && pid != oldPid) {
+            return true;
+        }
+    }
+
+    wchar_t cmd[] = L"explorer.exe";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, 0, nullptr,
+                       nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    start = NowMs();
+    while (NowMs() - start < 8000) {
+        Sleep(25);
+        if (FindTrayPid()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Agent résident : injecte le payload dans chaque nouveau explorer et
+// vérifie que l'icône a bien été masquée (sinon redémarre explorer pour
+// injecter avant la création des icônes).
+// ---------------------------------------------------------------------------
+int AgentMain() {
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+    if (!mutex) {
+        return 1;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    AgentLog(L"agent start pid=%lu", GetCurrentProcessId());
+    const std::wstring dll = PayloadPath();
+    DWORD lastPid = 0;
+    ULONGLONG injectTime = 0;
+    ULONGLONG lastInjectAttempt = 0;
+    int injectAttempts = 0;
+    int restarts = 0;
+    ULONGLONG lastRestart = 0;
+
+    for (;;) {
+        if (ReadDword(L"Enabled") == 0) {
+            AgentLog(L"Enabled=0, arret");
+            break;
+        }
+
+        DWORD pid = FindTrayPid();
+        if (!pid) {
+            lastPid = 0;
+            Sleep(100);
+            continue;
+        }
+
+        if (pid != lastPid) {
+            AgentLog(L"tray pid=%lu (dernier=%lu) AppliedPid=%lu", pid,
+                     lastPid, ReadDword(L"AppliedPid"));
+            lastPid = pid;
+            injectTime = NowMs();
+            // Payload déjà actif et icône déjà masquée (ex. on relancé alors
+            // que le payload tourne encore dans explorer) : on lui demande
+            // juste de republier son état, sans toucher aux valeurs partagées.
+            if (ReadDword(L"AppliedPid") != pid) {
+                if (IsPayloadLoaded(pid)) {
+                    AgentLog(L"payload deja charge pid=%lu, kick", pid);
+                    WriteDword(L"Kick", GetTickCount());
+                } else {
+                    WriteDword(L"AppliedPid", 0);
+                    WriteDword(L"HookPid", 0);
+                    WriteDword(L"HookEarly", 0);
+                    bool injected = InjectDll(pid, dll);
+                    AgentLog(L"injection pid=%lu -> %s (step=%lu err=%lu)",
+                             pid, injected ? L"ok" : L"echec",
+                             ReadDword(L"LastInjectStep"),
+                             ReadDword(L"LastInjectError"));
+                    lastInjectAttempt = NowMs();
+                    injectAttempts = 1;
+                }
+            }
+            continue;
+        }
+
+        if (ReadDword(L"AppliedPid") == pid) {
+            restarts = 0;
+            Sleep(100);
+            continue;
+        }
+
+        ULONGLONG elapsed = NowMs() - injectTime;
+        DWORD hookPid = ReadDword(L"HookPid");
+        DWORD hookEarly = ReadDword(L"HookEarly");
+
+        // SystemTray.dll met ~2 s à se charger après le lancement d'explorer :
+        // ne pas conclure trop tôt à un échec d'injection.
+        if (hookPid != pid && injectAttempts < 4 &&
+            NowMs() - lastInjectAttempt > 1500) {
+            InjectDll(pid, dll);
+            lastInjectAttempt = NowMs();
+            injectAttempts++;
+            continue;
+        }
+
+        // Hook posé alors que SystemTray.dll était déjà chargé : les icônes
+        // existantes ne passeront pas par le constructeur hooké.
+        bool lateHook = hookPid == pid && hookEarly == 0 && elapsed > 500;
+        bool noHook = hookPid != pid && elapsed > 7000;
+        bool timeout = elapsed > 15000;
+        bool shouldRestart = lateHook || noHook || timeout;
+
+        if (shouldRestart && restarts < 2 && NowMs() - lastRestart > 8000) {
+            restarts++;
+            lastRestart = NowMs();
+            AgentLog(L"restart explorer pid=%lu (lateHook=%d noHook=%d timeout=%d elapsed=%llu hookPid=%lu hookEarly=%lu)",
+                     pid, lateHook ? 1 : 0, noHook ? 1 : 0, timeout ? 1 : 0,
+                     elapsed, hookPid, hookEarly);
+            RestartShell();
+            lastPid = 0;
+            continue;
+        }
+
+        Sleep(100);
+    }
+
+    CloseHandle(mutex);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+bool LaunchAgent() {
+    std::wstring exe = AgentPath();
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    std::wstring cmd = L"\"" + exe + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                             CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si,
+                             &pi);
+    if (ok) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return ok == TRUE;
+}
+
+bool WriteRunEntry() {
+    const std::wstring cmd = L"\"" + AgentPath() + L"\"";
+    const DWORD bytes =
+        static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ,
+                           cmd.c_str(), bytes) == ERROR_SUCCESS;
+}
+
+bool DeleteRunEntry() {
+    LONG res = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
+    return res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND;
+}
+
+int CmdOn(bool enableLog) {
+    if (GetFileAttributesW(PayloadPath().c_str()) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
+        wprintf(L"Fichiers manquants dans %s (Payload.dll / Agent.exe).\n",
+                ModuleDir().c_str());
+        return 2;
+    }
+
+    WriteDword(L"Enabled", 1);
+    WriteDword(L"Log", enableLog ? 1 : 0);
+    if (!WriteRunEntry()) {
+        wprintf(L"Impossible d'écrire la clé Run.\n");
+        return 2;
+    }
+    if (!LaunchAgent()) {
+        wprintf(L"Impossible de lancer l'agent.\n");
+        return 2;
+    }
+
+    for (int i = 0; i < 250; i++) {
+        Sleep(100);
+        DWORD pid = FindTrayPid();
+        if (pid && ReadDword(L"AppliedPid") == pid) {
+            wprintf(L"OK : icône Volume masquée (explorer pid %lu).\n", pid);
+            return 0;
+        }
+    }
+    wprintf(L"Échec : l'icône Volume n'a pas été masquée dans le délai imparti.\n");
+    return 1;
+}
+
+int CmdOff() {
+    WriteDword(L"Enabled", 0);
+    DeleteRunEntry();
+
+    DWORD tray = FindTrayPid();
+    for (int i = 0; i < 50; i++) {
+        Sleep(100);
+        DWORD applied = ReadDword(L"AppliedPid");
+        if (applied == 0 || applied != tray || !ProcessAlive(applied)) {
+            wprintf(L"OK : icône Volume restaurée, démarrage auto retiré.\n");
+            return 0;
+        }
+    }
+    wprintf(L"Avertissement : la restauration n'a pas été confirmée "
+            L"(redémarrez explorer ou la session).\n");
+    return 1;
+}
+
+int CmdStatus() {
+    DWORD enabled = ReadDword(L"Enabled");
+    DWORD pid = FindTrayPid();
+    DWORD applied = ReadDword(L"AppliedPid");
+    DWORD hookPid = ReadDword(L"HookPid");
+    DWORD hookEarly = ReadDword(L"HookEarly");
+    HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
+    bool agentRunning = mutex != nullptr;
+    if (mutex) {
+        CloseHandle(mutex);
+    }
+
+    wprintf(L"Réglage        : %s\n", enabled ? L"activé (on)" : L"désactivé (off)");
+    wprintf(L"Agent          : %s\n", agentRunning ? L"en cours" : L"arrêté");
+    wprintf(L"Explorer (tray): pid %lu\n", pid);
+    wprintf(L"Payload hooké  : %s\n",
+            hookPid && hookPid == pid
+                ? (hookEarly ? L"oui (précoce)" : L"oui (tardif)")
+                : L"non");
+    wprintf(L"Icône masquée  : %s\n",
+            pid && applied == pid ? L"oui" : L"non");
+    return 0;
+}
+
+void PrintUsage() {
+    wprintf(L"Utilisation :\n"
+            L"  SoundIconHider.exe on [--log]  masque l'icône Volume et active le démarrage auto\n"
+            L"  SoundIconHider.exe off         restaure l'icône et retire le démarrage auto\n"
+            L"  SoundIconHider.exe status      affiche l'état\n");
+}
+
+int ConMain(int argc, wchar_t** argv) {
+    if (argc < 2) {
+        PrintUsage();
+        return 2;
+    }
+    std::wstring cmd = argv[1];
+    if (cmd == L"on") {
+        bool log = argc > 2 && std::wstring(argv[2]) == L"--log";
+        return CmdOn(log);
+    }
+    if (cmd == L"off") {
+        return CmdOff();
+    }
+    if (cmd == L"status") {
+        return CmdStatus();
+    }
+    PrintUsage();
+    return 2;
+}
+
+}  // namespace
+
+#ifdef AGENT
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    return AgentMain();
+}
+#else
+int wmain(int argc, wchar_t** argv) {
+    _setmode(_fileno(stdout), _O_U8TEXT);
+    _setmode(_fileno(stderr), _O_U8TEXT);
+    return ConMain(argc, argv);
+}
+#endif

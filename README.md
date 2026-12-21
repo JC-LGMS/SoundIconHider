@@ -1,0 +1,189 @@
+# SoundIconHider
+
+Masque l'icône **Volume** de la zone de notification (barre d'état système) de
+Windows 11, sans désinstaller ni modifier les autres applications.
+
+Windows 11 24H2+ ne propose plus de case native pour masquer les icônes
+système (Volume / Réseau / Batterie) : Paramètres → Personnalisation → Barre
+des tâches ne liste plus que Emoji et Menu Affichage, et l'ancienne valeur
+`HideSCAVolume` n'a plus d'effet. Cet outil agit directement sur l'interface
+XAML de la barre des tâches.
+
+## Fonctionnalités
+
+- Masquage et restauration immédiats de l'icône Volume de la zone de
+  notification.
+- Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
+  par utilisateur dans `HKCU` et réversibilité complète (`off`).
+- CLI (`on`, `off`, `status`), agent résident et démarrage automatique à
+  l'ouverture de session.
+- Interface graphique : interrupteurs Activer / Démarrer avec Windows, état
+  détaillé, journaux Agent et Payload colorés (les erreurs et avertissements
+  sont mis en évidence), thème clair/sombre `Auto` ou manuel reprenant la
+  couleur d'accentuation Windows, adaptation aux écrans de DPI différents,
+  mémorisation de la position et de la taille de la fenêtre.
+
+## Utilisation
+
+```powershell
+cd bin
+
+.\SoundIconHiderGui.exe       # interface graphique
+.\SoundIconHider.exe on       # masque l'icône + démarre l'agent + démarrage auto
+.\SoundIconHider.exe off      # restaure l'icône + retire le démarrage auto
+.\SoundIconHider.exe status   # état (réglage, agent, explorer, icône masquée)
+.\SoundIconHider.exe on --log # idem "on" avec journaux de diagnostic
+```
+
+- `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
+  `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  (lance `SoundIconHiderAgent.exe` à l'ouverture de session) et injecte le
+  payload dans `explorer.exe`.
+- `off` remet `Enabled=0` : le payload restaure immédiatement l'icône, l'agent
+  s'arrête et la clé Run est supprimée. Le payload reste chargé dans explorer
+  jusqu'à sa prochaine fermeture, sans effet.
+- L'interface graphique active les journaux (`Log=1`) et appelle
+  `SoundIconHider.exe on --log` / `off`. L'interrupteur « Démarrer avec
+  Windows » pilote uniquement la clé Run, sans couper l'agent en cours ; son
+  choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
+  pour la session en cours mais ne sera plus masquée automatiquement à la
+  prochaine ouverture de session tant que l'agent n'est pas relancé.
+
+### Journaux de diagnostic
+
+Activés par `on --log` ou automatiquement par l'interface graphique (`Log=1`,
+modifiable à chaud sans redémarrer explorer) :
+
+- `%LOCALAPPDATA%\SoundIconHider\agent.log`
+- `%LOCALAPPDATA%\SoundIconHider\payload.log`
+- `HKCU\Software\SoundIconHider` : `Enabled`, `Log`, `HookPid`, `HookEarly`,
+  `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
+  `GuiWidth`, `GuiHeight`, `GuiTheme`.
+
+## Fonctionnement
+
+1. `SoundIconHiderAgent.exe` (agent résident, sans fenêtre) repère le
+   processus `explorer.exe` qui possède `Shell_TrayWnd` et y injecte
+   `SoundIconHiderPayload.dll` (`OpenProcess` + `CreateRemoteThread` +
+   `LoadLibraryW`, même utilisateur).
+2. Le payload installe un hook `MinHook` sur le constructeur
+   `winrt::SystemTray::implementation::IconView::IconView(void)` de
+   `SystemTray.dll` (adresse fixe dans la version ciblée). À chaque `Loaded`
+   d'un `IconView` de la barre, il lit le glyphe du `TextBlock`
+   (`InnerTextBlock`) : s'il s'agit d'un glyphe Volume (U+E74F, U+E992–E995,
+   U+EA85, U+EBC5) et que le réglage est actif, il masque le contenu et
+   recalcule la mise en page du panneau `ControlCenterButton` (WrapGrid ou
+   StackPanel), pour que Réseau/Batterie se replacent sans trou.
+3. `SystemTray.dll` se charge ~2 s après le lancement d'explorer. Si le
+   payload est injecté après le chargement de `SystemTray.dll`, les icônes
+   déjà créées échappent au hook : le payload le signale (`HookEarly=0`) et
+   l'agent redémarre alors explorer une fois pour injecter à temps
+   (`HookEarly=1`). C'est le cas typique au démarrage de session : l'icône
+   est masquée ~4–5 s après l'ouverture de session, avec un bref
+   redémarrage d'explorer.
+4. L'agent réinjecte automatiquement dans tout nouvel explorer (redémarrage
+   manuel de la barre des tâches, etc.) et vérifie via `AppliedPid` que
+   l'icône est réellement prise en charge.
+
+Le masquage ne touche que l'icône de la zone de notification. Le curseur de
+volume du panneau Centre de contrôle (flyout Quick Settings) et les icônes
+d'applications tierces (par exemple EarTrumpet) ne sont pas modifiés.
+
+## Compilation
+
+```bat
+build.cmd
+```
+
+Prérequis :
+
+- Visual Studio 2019 Build Tools (MSVC 14.29 x64, `vcvars64.bat`) — adapter
+  le chemin dans `build.cmd` si l'installation diffère ;
+- Windows SDK 10.0.19041.0 avec les en-têtes C++/WinRT
+  (`Include\10.0.19041.0\cppwinrt`) ;
+- MinHook 1.3.3 vendorisé dans `third_party\minhook` (BSD 2-Clause,
+  `third_party\minhook\LICENSE.txt`).
+
+Sorties dans `bin\` : `SoundIconHider.exe` (CLI), `SoundIconHiderAgent.exe`
+(agent, sous-système Windows), `SoundIconHiderGui.exe` (interface graphique) et
+`SoundIconHiderPayload.dll`.
+
+Fermer l'interface et l'agent avant de recompiler (leurs `.exe` en cours
+d'exécution sont verrouillés par Windows). Si `SoundIconHiderPayload.dll` est
+déjà chargé dans explorer, le script ne peut pas l'écraser : il enregistre le
+nouveau fichier en `bin\SoundIconHiderPayload.dll.new` et affiche un
+avertissement. Procédure :
+
+```powershell
+.\bin\SoundIconHider.exe off
+Stop-Process -Name explorer -Force   # ou fermer la session
+# attendre le redémarrage d'explorer, relancer build.cmd, puis :
+.\bin\SoundIconHider.exe on
+```
+
+## Compatibilité
+
+Constantes ciblées (vérifiées dans `src\payload\SoundIconHiderPayload.cpp`) :
+
+| Élément | Valeur |
+|---|---|
+| `SystemTray.dll` | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray.dll`, version 2610.23000.0 (Windows 11 26H2, build 26300.10253) |
+| `TimeDateStamp` PE | `0x6ADBF8AA` |
+| `SizeOfImage` | `0x204000` |
+| RVA constructeur `IconView::IconView(void)` | `0x3AE28` |
+| Prologue attendu | `48 89 5C 24 10 48 89 74 24 18 55 57 41 54` |
+
+Si `SystemTray.dll` ne correspond pas exactement (mise à jour Windows,
+autre build), le hook **refuse de s'installer** (aucun crash) et l'icône
+n'est pas masquée. Pour mettre à jour :
+
+1. Récupérer les symboles publics de `SystemTray.dll` depuis le serveur de
+   symboles Microsoft (le PDB contient le symbole privé
+   `winrt::SystemTray::implementation::IconView::IconView(void)` ; identifiant
+   PDB/âge dans le répertoire de débogage PE, par ex. avec `dumpbin /headers`).
+2. Résoudre l'adresse du symbole (DbgHelp `SymLoadModuleExW` +
+   `SymEnumSymbolsW`), en déduire la RVA, puis récupérer le
+   `TimeDateStamp`, `SizeOfImage` et les 14 octets du prologue via
+   `dumpbin /headers` et `dumpbin /disasm /range:...`.
+3. Mettre à jour `kExpectedTimeDateStamp`, `kExpectedSizeOfImage`,
+   `kIconViewCtorRva` et `kExpectedPrologue` dans le payload, recompiler.
+
+Limites connues :
+
+- Outil par session/utilisateur (HKCU) ; à activer séparément pour chaque
+  compte Windows.
+- L'injection de DLL dans `explorer.exe` peut être signalée par un
+  antivirus/EDR (comportement de type injecteur générique).
+- Après une mise à jour Windows non prise en charge, l'agent peut redémarrer
+  explorer jusqu'à deux fois avant d'abandonner (aucune boucle infinie).
+- La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
+  Automation (nom du bouton commençant par « Volume » hors écran = masquée).
+- Non validé : redémarrage complet de Windows et autre compte utilisateur.
+
+## Fichiers
+
+```
+build.cmd                              compilation (ressource icône incluse)
+src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
+src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
+src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, journaux)
+src\SoundIconHider.rc                  ressource icône des .exe
+src\SoundIconHider.ico                 icône multi-tailles (16 à 256 px)
+assets\appicon.png                     source 1024 px de l'icône
+tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
+tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
+third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
+LICENSE                                GPL-3.0
+CHANGELOG.md                           historique des versions et erreurs/problèmes
+```
+
+## Licence
+
+Copyright © 2026 Jean-Cyril Poiraud <jclgms@gmail.com>.
+
+GPL-3.0-or-later (`LICENSE`). La logique de détection des glyphes, de mise en
+page du panneau `ControlCenterButton` et d'accroche du constructeur `IconView`
+est adaptée du mod Windhawk
+« Taskbar tray system icon tweaks » de m417z
+(https://github.com/ramensoftware/windhawk-mods, GPL-3.0).
+MinHook est distribué sous BSD 2-Clause (`third_party\minhook\LICENSE.txt`).
