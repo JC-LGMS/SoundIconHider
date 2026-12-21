@@ -204,6 +204,25 @@ LICENSE                                GPL-3.0
 CHANGELOG.md                           historique des versions et erreurs/problèmes
 ```
 
+## Remerciements
+
+Ce projet s'appuie sur des travaux et projets tiers :
+
+- **m417z** pour le mod Windhawk **« Taskbar tray system icon tweaks »**
+  (dépôt [ramensoftware/windhawk-mods](https://github.com/ramensoftware/windhawk-mods),
+  GPL-3.0) : liste des glyphes Volume, logique de mise en page du panneau
+  `ControlCenterButton` (WrapGrid/StackPanel) et principe d'accroche du
+  constructeur `IconView::IconView(void)`.
+- **Windhawk** ([ramensoftware/windhawk](https://github.com/ramensoftware/windhawk)),
+  plateforme de modding Windows pour laquelle ce mod a été conçu et qui a
+  servi de référence.
+- **MinHook** de Tsuda Kageyu
+  ([TsudaKageyu/minhook](https://github.com/TsudaKageyu/minhook),
+  BSD 2-Clause) : bibliothèque d'accrochage de fonctions utilisée par le
+  payload.
+- **Pillow** (Python Imaging Library) pour la génération de l'icône
+  (`tools\make_icon.py`).
+
 ## Licence
 
 Copyright © 2026 Jean-Cyril Poiraud <jclgms@gmail.com>.
