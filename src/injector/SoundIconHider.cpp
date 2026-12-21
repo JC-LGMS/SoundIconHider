@@ -9,6 +9,7 @@
 //   SoundIconHider.exe autostart on|off        pilote le démarrage de l'agent avec Windows
 //   SoundIconHider.exe log on|off              active/désactive les journaux de diagnostic
 //   SoundIconHider.exe theme auto|light|dark   règle le thème de l'interface
+//   SoundIconHider.exe lang auto|fr|en         règle la langue (FR/EN)
 //   SoundIconHiderAgent.exe                    agent résident (démarrage auto / lancé par on)
 //
 // Tout se fait en tant qu'utilisateur normal (HKCU + processus du même
@@ -24,6 +25,8 @@
 #include <cwchar>
 #include <string>
 
+#include "../common/Lang.h"
+
 #ifdef AGENT
 #define ENTRY_NAME AgentMain
 #else
@@ -37,6 +40,10 @@ constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"SoundIconHider";
 constexpr wchar_t kMutexName[] = L"Local\\SoundIconHiderAgent";
+
+const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
+    return sih::Tr(sih::ResolveLang(), fr, en);
+}
 
 // ---------------------------------------------------------------------------
 // Utilitaires
@@ -320,7 +327,7 @@ int AgentMain() {
 
     for (;;) {
         if (ReadDword(L"Enabled") == 0) {
-            AgentLog(L"Enabled=0, arret");
+            AgentLog(T(L"Enabled=0, arret", L"Enabled=0, stopping"));
             break;
         }
 
@@ -332,8 +339,9 @@ int AgentMain() {
         }
 
         if (pid != lastPid) {
-            AgentLog(L"tray pid=%lu (dernier=%lu) AppliedPid=%lu", pid,
-                     lastPid, ReadDword(L"AppliedPid"));
+            AgentLog(T(L"tray pid=%lu (dernier=%lu) AppliedPid=%lu",
+                       L"tray pid=%lu (last=%lu) AppliedPid=%lu"),
+                     pid, lastPid, ReadDword(L"AppliedPid"));
             lastPid = pid;
             injectTime = NowMs();
             gaveUp = false;
@@ -342,7 +350,9 @@ int AgentMain() {
             // juste de republier son état, sans toucher aux valeurs partagées.
             if (ReadDword(L"AppliedPid") != pid) {
                 if (IsPayloadLoaded(pid)) {
-                    AgentLog(L"payload deja charge pid=%lu, kick", pid);
+                    AgentLog(T(L"payload deja charge pid=%lu, kick",
+                               L"payload already loaded pid=%lu, kick"),
+                             pid);
                     WriteDword(L"Kick", GetTickCount());
                 } else {
                     WriteDword(L"AppliedPid", 0);
@@ -350,7 +360,8 @@ int AgentMain() {
                     WriteDword(L"HookEarly", 0);
                     bool injected = InjectDll(pid, dll);
                     AgentLog(L"injection pid=%lu -> %s (step=%lu err=%lu)",
-                             pid, injected ? L"ok" : L"echec",
+                             pid,
+                             injected ? L"ok" : T(L"echec", L"failed"),
                              ReadDword(L"LastInjectStep"),
                              ReadDword(L"LastInjectError"));
                     lastInjectAttempt = NowMs();
@@ -401,12 +412,13 @@ int AgentMain() {
             }
             if (!gaveUp) {
                 gaveUp = true;
-                AgentLog(L"restart explorer ignore (explorer actif depuis plus de 120 s) : relancez explorer pour masquer l'icone");
+                AgentLog(T(L"restart explorer ignore (explorer actif depuis plus de 120 s) : relancez explorer pour masquer l'icone",
+                           L"restart explorer ignored (explorer running for over 120 s): restart explorer to hide the icon"));
             }
         } else if (shouldRestart && restarts >= 2 && !gaveUp) {
             gaveUp = true;
-            AgentLog(L"abandon apres 2 redemarrages : icone non masquee "
-                     L"(hookPid=%lu hookEarly=%lu)",
+            AgentLog(T(L"abandon apres 2 redemarrages : icone non masquee (hookPid=%lu hookEarly=%lu)",
+                       L"giving up after 2 restarts: icon not hidden (hookPid=%lu hookEarly=%lu)"),
                      hookPid, hookEarly);
         }
         Sleep(gaveUp ? 1000 : 100);
@@ -461,7 +473,8 @@ bool HasRunEntry() {
 int CmdOn(bool enableLog) {
     if (GetFileAttributesW(PayloadPath().c_str()) == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
-        wprintf(L"Fichiers manquants dans %s (Payload.dll / Agent.exe).\n",
+        wprintf(T(L"Fichiers manquants dans %s (Payload.dll / Agent.exe).\n",
+                  L"Missing files in %s (Payload.dll / Agent.exe).\n"),
                 ModuleDir().c_str());
         return 2;
     }
@@ -470,14 +483,16 @@ int CmdOn(bool enableLog) {
     const DWORD previousLog = ReadDword(L"Log", 0);
     const bool hadRunEntry = HasRunEntry();
     if (!WriteDword(L"Enabled", 1)) {
-        wprintf(L"Impossible d'écrire le réglage Enabled.\n");
+        wprintf(T(L"Impossible d'écrire le réglage Enabled.\n",
+                  L"Unable to write the Enabled setting.\n"));
         return 2;
     }
     if (enableLog) {
         WriteDword(L"Log", 1);
     }
     if (!WriteRunEntry()) {
-        wprintf(L"Impossible d'écrire la clé Run.\n");
+        wprintf(T(L"Impossible d'écrire la clé Run.\n",
+                  L"Unable to write the Run key.\n"));
         WriteDword(L"Enabled", previousEnabled);
         if (enableLog) {
             WriteDword(L"Log", previousLog);
@@ -485,7 +500,8 @@ int CmdOn(bool enableLog) {
         return 2;
     }
     if (!LaunchAgent()) {
-        wprintf(L"Impossible de lancer l'agent.\n");
+        wprintf(T(L"Impossible de lancer l'agent.\n",
+                  L"Unable to start the agent.\n"));
         WriteDword(L"Enabled", previousEnabled);
         if (enableLog) {
             WriteDword(L"Log", previousLog);
@@ -500,11 +516,14 @@ int CmdOn(bool enableLog) {
         Sleep(100);
         DWORD pid = FindTrayPid();
         if (pid && ReadDword(L"AppliedPid") == pid) {
-            wprintf(L"OK : icône Volume masquée (explorer pid %lu).\n", pid);
+            wprintf(T(L"OK : icône Volume masquée (explorer pid %lu).\n",
+                      L"OK: Volume icon hidden (explorer pid %lu).\n"),
+                    pid);
             return 0;
         }
     }
-    wprintf(L"Échec : l'icône Volume n'a pas été masquée dans le délai imparti.\n");
+    wprintf(T(L"Échec : l'icône Volume n'a pas été masquée dans le délai imparti.\n",
+              L"Failed: the Volume icon was not hidden in time.\n"));
     return 1;
 }
 
@@ -517,12 +536,15 @@ int CmdOff() {
         Sleep(100);
         DWORD applied = ReadDword(L"AppliedPid");
         if (applied == 0 || applied != tray || !ProcessAlive(applied)) {
-            wprintf(L"OK : icône Volume restaurée, démarrage auto retiré.\n");
+            wprintf(T(L"OK : icône Volume restaurée, démarrage auto retiré.\n",
+                      L"OK: Volume icon restored, autostart removed.\n"));
             return 0;
         }
     }
-    wprintf(L"Avertissement : la restauration n'a pas été confirmée "
-            L"(redémarrez explorer ou la session).\n");
+    wprintf(T(L"Avertissement : la restauration n'a pas été confirmée "
+              L"(redémarrez explorer ou la session).\n",
+              L"Warning: restoration was not confirmed "
+              L"(restart explorer or sign out).\n"));
     return 1;
 }
 
@@ -538,48 +560,72 @@ int CmdStatus() {
         CloseHandle(mutex);
     }
 
-    wprintf(L"Réglage        : %s\n", enabled ? L"activé (on)" : L"désactivé (off)");
-    wprintf(L"Agent          : %s\n", agentRunning ? L"en cours" : L"arrêté");
-    wprintf(L"Explorer (tray): pid %lu\n", pid);
-    wprintf(L"Payload hooké  : %s\n",
-            hookPid && hookPid == pid
-                ? (hookEarly ? L"oui (précoce)" : L"oui (tardif)")
-                : L"non");
-    wprintf(L"Icône masquée  : %s\n",
-            pid && applied == pid ? L"oui" : L"non");
-    wprintf(L"Démarrage auto : %s\n", HasRunEntry() ? L"activé (on)" : L"désactivé (off)");
-    wprintf(L"Journaux       : %s\n",
-            ReadDword(L"Log") ? L"activés (Log=1)" : L"désactivés (Log=0)");
+    wprintf(T(L"Réglage        : %s\n", L"Setting        : %s\n"),
+            enabled ? T(L"activé (on)", L"enabled (on)")
+                    : T(L"désactivé (off)", L"disabled (off)"));
+    wprintf(T(L"Agent          : %s\n", L"Agent          : %s\n"),
+            agentRunning ? T(L"en cours", L"running")
+                         : T(L"arrêté", L"stopped"));
+    wprintf(T(L"Explorer (tray): pid %lu\n", L"Explorer (tray): pid %lu\n"),
+            pid);
+    const wchar_t* hookText =
+        hookPid && hookPid == pid
+            ? (hookEarly ? T(L"oui (précoce)", L"yes (early)")
+                         : T(L"oui (tardif)", L"yes (late)"))
+            : T(L"non", L"no");
+    wprintf(T(L"Payload hooké  : %s\n", L"Payload hooked : %s\n"), hookText);
+    wprintf(T(L"Icône masquée  : %s\n", L"Icon hidden    : %s\n"),
+            pid && applied == pid ? T(L"oui", L"yes") : T(L"non", L"no"));
+    wprintf(T(L"Démarrage auto : %s\n", L"Autostart      : %s\n"),
+            HasRunEntry() ? T(L"activé (on)", L"enabled (on)")
+                          : T(L"désactivé (off)", L"disabled (off)"));
+    wprintf(T(L"Journaux       : %s\n", L"Logs           : %s\n"),
+            ReadDword(L"Log") ? T(L"activés (Log=1)", L"enabled (Log=1)")
+                              : T(L"désactivés (Log=0)", L"disabled (Log=0)"));
     const DWORD theme = ReadDword(L"GuiTheme", 0);
-    wprintf(L"Thème          : %s\n",
-            theme == 1   ? L"clair (choix manuel)"
-            : theme == 2 ? L"sombre (choix manuel)"
-                         : L"auto (suit Windows)");
+    const wchar_t* themeText =
+        theme == 1   ? T(L"clair (choix manuel)", L"light (manual)")
+        : theme == 2 ? T(L"sombre (choix manuel)", L"dark (manual)")
+                     : T(L"auto (suit Windows)", L"auto (follows Windows)");
+    wprintf(T(L"Thème          : %s\n", L"Theme          : %s\n"), themeText);
+    const DWORD langSetting = sih::ReadLangValue();
+    const wchar_t* langText =
+        langSetting == 1 ? T(L"français (choix manuel)", L"French (manual)")
+        : langSetting == 2 ? T(L"anglais (choix manuel)", L"English (manual)")
+                           : T(L"auto (suit Windows)", L"auto (follows Windows)");
+    wprintf(T(L"Langue         : %s\n", L"Language       : %s\n"), langText);
     return 0;
 }
 
 int CmdAutostart(bool enable) {
     if (enable &&
         GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
-        wprintf(L"Agent introuvable dans %s.\n", ModuleDir().c_str());
+        wprintf(T(L"Agent introuvable dans %s.\n",
+                  L"Agent not found in %s.\n"),
+                ModuleDir().c_str());
         return 2;
     }
     if (!(enable ? WriteRunEntry() : DeleteRunEntry())) {
-        wprintf(L"Impossible de modifier la clé Run.\n");
+        wprintf(T(L"Impossible de modifier la clé Run.\n",
+                  L"Unable to modify the Run key.\n"));
         return 2;
     }
-    wprintf(L"OK : démarrage automatique avec Windows %s.\n",
-            enable ? L"activé" : L"désactivé");
+    wprintf(T(L"OK : démarrage automatique avec Windows %s.\n",
+              L"OK: start with Windows %s.\n"),
+            enable ? T(L"activé", L"enabled") : T(L"désactivé", L"disabled"));
     return 0;
 }
 
 int CmdLog(bool enable) {
     if (!WriteDword(L"Log", enable ? 1 : 0)) {
-        wprintf(L"Impossible d'écrire le réglage Log.\n");
+        wprintf(T(L"Impossible d'écrire le réglage Log.\n",
+                  L"Unable to write the Log setting.\n"));
         return 2;
     }
-    wprintf(L"OK : journaux de diagnostic %s.\n",
-            enable ? L"activés (Log=1)" : L"désactivés (Log=0)");
+    wprintf(T(L"OK : journaux de diagnostic %s.\n",
+              L"OK: diagnostic logs %s.\n"),
+            enable ? T(L"activés (Log=1)", L"enabled (Log=1)")
+                   : T(L"désactivés (Log=0)", L"disabled (Log=0)"));
     return 0;
 }
 
@@ -592,31 +638,71 @@ int CmdTheme(const std::wstring& value) {
     } else if (value == L"dark" || value == L"sombre") {
         theme = 2;
     } else {
-        wprintf(L"Thème invalide : %s (attendu : auto, light ou dark).\n",
+        wprintf(T(L"Thème invalide : %s (attendu : auto, light ou dark).\n",
+                  L"Invalid theme: %s (expected: auto, light or dark).\n"),
                 value.c_str());
         return 2;
     }
     if (!WriteDword(L"GuiTheme", theme)) {
-        wprintf(L"Impossible d'écrire le réglage GuiTheme.\n");
+        wprintf(T(L"Impossible d'écrire le réglage GuiTheme.\n",
+                  L"Unable to write the GuiTheme setting.\n"));
         return 2;
     }
-    wprintf(L"OK : thème de l'interface réglé sur %s.\n",
-            theme == 1   ? L"clair"
-            : theme == 2 ? L"sombre"
-                         : L"auto (suit Windows)");
+    wprintf(T(L"OK : thème de l'interface réglé sur %s.\n",
+              L"OK: interface theme set to %s.\n"),
+            theme == 1   ? T(L"clair", L"light")
+            : theme == 2 ? T(L"sombre", L"dark")
+                         : T(L"auto (suit Windows)", L"auto (follows Windows)"));
+    return 0;
+}
+
+int CmdLang(const std::wstring& value) {
+    DWORD lang = 0;
+    if (value == L"auto") {
+        lang = 0;
+    } else if (value == L"fr" || value == L"francais" ||
+               value == L"français" || value == L"french") {
+        lang = 1;
+    } else if (value == L"en" || value == L"english" || value == L"anglais") {
+        lang = 2;
+    } else {
+        wprintf(T(L"Langue invalide : %s (attendu : auto, fr ou en).\n",
+                  L"Invalid language: %s (expected: auto, fr or en).\n"),
+                value.c_str());
+        return 2;
+    }
+    if (!WriteDword(L"Lang", lang)) {
+        wprintf(T(L"Impossible d'écrire le réglage Lang.\n",
+                  L"Unable to write the Lang setting.\n"));
+        return 2;
+    }
+    wprintf(T(L"OK : langue réglée sur %s.\n", L"OK: language set to %s.\n"),
+            lang == 1   ? T(L"français", L"French")
+            : lang == 2 ? T(L"anglais", L"English")
+                        : T(L"auto (suit Windows)", L"auto (follows Windows)"));
     return 0;
 }
 
 void PrintUsage() {
-    wprintf(L"Utilisation :\n"
-            L"  SoundIconHider.exe on [--log]             masque l'icône Volume et active le démarrage auto\n"
-            L"                                            (--log active en plus les journaux de diagnostic)\n"
-            L"  SoundIconHider.exe off                    restaure l'icône et retire le démarrage auto\n"
-            L"  SoundIconHider.exe status                 affiche l'état complet\n"
-            L"  SoundIconHider.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
-            L"  SoundIconHider.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
-            L"  SoundIconHider.exe theme auto|light|dark  règle le thème de l'interface\n"
-            L"                                            (alias : clair, sombre)\n");
+    wprintf(T(
+        L"Utilisation :\n"
+        L"  SoundIconHider.exe on [--log]             masque l'icône Volume et active le démarrage auto\n"
+        L"                                            (--log active en plus les journaux de diagnostic)\n"
+        L"  SoundIconHider.exe off                    restaure l'icône et retire le démarrage auto\n"
+        L"  SoundIconHider.exe status                 affiche l'état complet\n"
+        L"  SoundIconHider.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
+        L"  SoundIconHider.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
+        L"  SoundIconHider.exe theme auto|light|dark  règle le thème de l'interface (alias : clair, sombre)\n"
+        L"  SoundIconHider.exe lang auto|fr|en        règle la langue (alias : francais, english)\n",
+        L"Usage:\n"
+        L"  SoundIconHider.exe on [--log]             hides the Volume icon and enables autostart\n"
+        L"                                            (--log also enables diagnostic logs)\n"
+        L"  SoundIconHider.exe off                    restores the icon and removes autostart\n"
+        L"  SoundIconHider.exe status                 shows full status\n"
+        L"  SoundIconHider.exe autostart on|off       enables/removes starting the agent with Windows\n"
+        L"  SoundIconHider.exe log on|off             enables/disables diagnostic logs (hot)\n"
+        L"  SoundIconHider.exe theme auto|light|dark  sets the interface theme (aliases: clair, sombre)\n"
+        L"  SoundIconHider.exe lang auto|fr|en        sets the language (aliases: francais, english)\n"));
 }
 
 int ConMain(int argc, wchar_t** argv) {
@@ -661,6 +747,9 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"theme" && argc == 3) {
         return CmdTheme(argv[2]);
+    }
+    if (cmd == L"lang" && argc == 3) {
+        return CmdLang(argv[2]);
     }
     PrintUsage();
     return 2;

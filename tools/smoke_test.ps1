@@ -39,7 +39,8 @@ function Get-RunValue {
 }
 
 function Restore-Values($values) {
-  foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme))) {
+  foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
+                      @('Lang', $values.Lang))) {
     $name = $pair[0]
     $value = $pair[1]
     if ($null -eq $value) {
@@ -66,8 +67,9 @@ if (Test-Path $backupFile) {
 
 $origLog = Get-RegDword 'Log'
 $origTheme = Get-RegDword 'GuiTheme'
+$origLang = Get-RegDword 'Lang'
 $origRun = Get-RunValue
-[pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Run = $origRun } |
+[pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang; Run = $origRun } |
   Export-Clixml -Path $backupFile
 
 try {
@@ -87,6 +89,16 @@ try {
   Check ($r.Code -eq 0 -and (Get-RegDword 'GuiTheme') -eq 1) 'alias clair -> GuiTheme=1'
   $r = Invoke-Cli @('theme', 'auto')
   Check ($r.Code -eq 0 -and (Get-RegDword 'GuiTheme') -eq 0) 'theme auto -> GuiTheme=0'
+  $r = Invoke-Cli @('lang', 'en')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'Lang') -eq 2) 'lang en -> Lang=2'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match 'Setting\s*:') 'status en anglais'
+  $r = Invoke-Cli @('lang', 'fr')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'Lang') -eq 1) 'lang fr -> Lang=1'
+  $r = Invoke-Cli @('lang', 'auto')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'Lang') -eq 0) 'lang auto -> Lang=0'
+  $r = Invoke-Cli @('lang', 'rose')
+  Check ($r.Code -eq 2) 'lang invalide -> code 2'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')
@@ -110,7 +122,7 @@ try {
   $r = Invoke-Cli @('status', 'extra')
   Check ($r.Code -eq 2) 'status argument en trop -> code 2'
 } finally {
-  Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Run = $origRun })
+  Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang; Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }
 

@@ -9,6 +9,8 @@
 #include <gdiplus.h>
 #include <richedit.h>
 
+#include "../common/Lang.h"
+
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -37,6 +39,9 @@ constexpr int kIdLogPayload = 104;
 constexpr int kIdThemeAuto = 105;
 constexpr int kIdThemeLight = 106;
 constexpr int kIdThemeDark = 107;
+constexpr int kIdLangAuto = 108;
+constexpr int kIdLangFr = 109;
+constexpr int kIdLangEn = 110;
 constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 440;
 constexpr int kMinHeight = 620;
@@ -84,6 +89,9 @@ struct App {
     HWND themeAuto = nullptr;
     HWND themeLight = nullptr;
     HWND themeDark = nullptr;
+    HWND langAuto = nullptr;
+    HWND langFr = nullptr;
+    HWND langEn = nullptr;
     HWND logAgent = nullptr;
     HWND logPayload = nullptr;
     HFONT fontCardTitle = nullptr;
@@ -101,6 +109,9 @@ struct App {
     Theme theme;
     int themeMode = 0;
     bool themeReady = false;
+    sih::Lang lang = sih::Lang::Fr;
+    int langMode = 0;
+    bool langReady = false;
     HANDLE child = nullptr;
     int dpi = 96;
     bool enabled = false;
@@ -123,10 +134,15 @@ struct App {
 
 App g;
 
+const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
+    return sih::Tr(g.lang, fr, en);
+}
+
 struct LayoutRects {
     RECT main{};
     RECT autoStart{};
     RECT theme{};
+    RECT lang{};
     RECT status{};
     RECT logs{};
     RECT toggleButton{};
@@ -134,6 +150,9 @@ struct LayoutRects {
     RECT themeAutoButton{};
     RECT themeLightButton{};
     RECT themeDarkButton{};
+    RECT langAutoButton{};
+    RECT langFrButton{};
+    RECT langEnButton{};
     RECT logAgentLabel{};
     RECT logAgent{};
     RECT logPayloadLabel{};
@@ -372,6 +391,19 @@ bool ComputeTheme() {
     return changed;
 }
 
+// Relit Lang (0 auto, 1 fr, 2 en) et la langue système ; true si changement.
+bool ComputeLanguage() {
+    const int mode = static_cast<int>(sih::ReadLangValue());
+    const sih::Lang next = mode == 1   ? sih::Lang::Fr
+                           : mode == 2 ? sih::Lang::En
+                                       : sih::SystemLang();
+    const bool changed = !g.langReady || g.langMode != mode || g.lang != next;
+    g.langMode = mode;
+    g.lang = next;
+    g.langReady = true;
+    return changed;
+}
+
 void ApplyDarkLogScrollBars(HWND edit) {
     using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
     static auto setWindowTheme = []() {
@@ -606,7 +638,7 @@ std::wstring LogDir() {
 std::wstring BuildLogBody(const std::wstring& path) {
     std::wstring body = path.empty() ? L"" : ReadLog(path);
     if (body.empty()) {
-        return L"(aucun journal)";
+        return T(L"(aucun journal)", L"(no log)");
     }
     if (body.size() < 2 || body.compare(body.size() - 2, 2, L"\r\n") != 0) {
         body += L"\r\n";
@@ -657,12 +689,16 @@ LogSeverity ClassifyLogLine(const std::wstring& line) {
                    ? LogSeverity::Error
                    : LogSeverity::Warning;
     }
-    if (has(L"echec") || has(L"\u00e9chou") ||
-        has(L"non prise en charge") || has(L"prologue inattendu") ||
-        has(L"introuvable")) {
+    if (has(L"echec") || has(L"\u00e9chou") || has(L"failed") ||
+        has(L"failure") || has(L"non prise en charge") ||
+        has(L"not supported") || has(L"prologue inattendu") ||
+        has(L"unexpected prologue") || has(L"introuvable") ||
+        has(L"not found") || has(L"abandon") || has(L"giving up")) {
         return LogSeverity::Error;
     }
-    if (has(L"non g\u00e9r\u00e9") || has(L"pas d'itemscontrol")) {
+    if (has(L"non g\u00e9r\u00e9") || has(L"not handled") ||
+        has(L"unsupported child") || has(L"pas d'itemscontrol") ||
+        has(L"no itemscontrol")) {
         return LogSeverity::Warning;
     }
     return LogSeverity::Normal;
@@ -896,6 +932,8 @@ LayoutRects ComputeLayout(int width, int height) {
     y = layout.autoStart.bottom + gap;
     layout.theme = {margin, y, margin + cardW, y + Px(62)};
     y = layout.theme.bottom + gap;
+    layout.lang = {margin, y, margin + cardW, y + Px(62)};
+    y = layout.lang.bottom + gap;
     layout.status = {margin, y, margin + cardW, y + Px(100)};
     y = layout.status.bottom + gap;
     layout.logs = {margin, y, margin + cardW, height - margin};
@@ -932,6 +970,21 @@ LayoutRects ComputeLayout(int width, int height) {
                                segLeft + 2 * segW + segGap, segTop + segH};
     layout.themeDarkButton = {segLeft + 2 * (segW + segGap), segTop,
                               segLeft + segTotal, segTop + segH};
+
+    const int langSegW = Px(44);
+    const int langSegH = Px(28);
+    const int langSegGap = Px(4);
+    const int langSegTotal = 3 * langSegW + 2 * langSegGap;
+    const int langSegLeft = layout.lang.right - Px(10) - langSegTotal;
+    const int langSegTop =
+        layout.lang.top + ((layout.lang.bottom - layout.lang.top) - langSegH) / 2;
+    layout.langAutoButton = {langSegLeft, langSegTop,
+                             langSegLeft + langSegW, langSegTop + langSegH};
+    layout.langFrButton = {langSegLeft + langSegW + langSegGap, langSegTop,
+                           langSegLeft + 2 * langSegW + langSegGap,
+                           langSegTop + langSegH};
+    layout.langEnButton = {langSegLeft + 2 * (langSegW + langSegGap), langSegTop,
+                           langSegLeft + langSegTotal, langSegTop + langSegH};
 
     const int innerLeft = layout.logs.left + Px(10);
     const int innerRight = layout.logs.right - Px(10);
@@ -980,6 +1033,7 @@ void PaintWindow(HWND hwnd) {
         DrawCard(graphics, layout.main);
         DrawCard(graphics, layout.autoStart);
         DrawCard(graphics, layout.theme);
+        DrawCard(graphics, layout.lang);
         DrawCard(graphics, layout.status);
         DrawCard(graphics, layout.logs);
     }
@@ -990,17 +1044,19 @@ void PaintWindow(HWND hwnd) {
     const int mainTextRight = layout.toggleButton.left - Px(8);
     RECT r = {contentLeft, layout.main.top + Px(14), mainTextRight,
          layout.main.top + Px(40)};
-    DrawLabel(mem, L"Masquer l'icône Volume", r, g.fontCardTitle, g.theme.text,
-              leftEllipsis);
-    const wchar_t* subtitle = L"L'icône est actuellement visible.";
+    DrawLabel(mem, T(L"Masquer l'icône Volume", L"Hide the Volume icon"), r,
+              g.fontCardTitle, g.theme.text, leftEllipsis);
+    const wchar_t* subtitle =
+        T(L"L'icône est actuellement visible.", L"The icon is currently visible.");
     COLORREF subtitleColor = g.theme.muted;
     if (g.child) {
-        subtitle = L"Opération en cours…";
+        subtitle = T(L"Opération en cours…", L"Operation in progress…");
         subtitleColor = g.theme.accent;
     } else if (status.masked()) {
-        subtitle = L"L'icône est actuellement masquée.";
+        subtitle =
+            T(L"L'icône est actuellement masquée.", L"The icon is currently hidden.");
     } else if (status.enabled) {
-        subtitle = L"En attente de l'agent…";
+        subtitle = T(L"En attente de l'agent…", L"Waiting for the agent…");
     }
     r = {contentLeft, layout.main.top + Px(40), mainTextRight,
          layout.main.top + Px(62)};
@@ -1009,24 +1065,42 @@ void PaintWindow(HWND hwnd) {
     const int autoTextRight = layout.autoButton.left - Px(8);
     r = {contentLeft, layout.autoStart.top + Px(12), autoTextRight,
          layout.autoStart.top + Px(36)};
-    DrawLabel(mem, L"Démarrer avec Windows", r, g.fontCardTitle, g.theme.text,
-              leftEllipsis);
+    DrawLabel(mem, T(L"Démarrer avec Windows", L"Start with Windows"), r,
+              g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, layout.autoStart.top + Px(36), autoTextRight,
          layout.autoStart.top + Px(58)};
-    DrawLabel(mem, L"Lance l'agent à l'ouverture de session.", r, g.fontSmall,
-              g.theme.muted, leftEllipsis);
+    DrawLabel(mem,
+              T(L"Lance l'agent à l'ouverture de session.",
+                L"Starts the agent at sign-in."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
 
     const int themeTextRight = layout.themeAutoButton.left - Px(8);
     r = {contentLeft, layout.theme.top + Px(10), themeTextRight,
          layout.theme.top + Px(34)};
-    DrawLabel(mem, L"Thème", r, g.fontCardTitle, g.theme.text, leftEllipsis);
+    DrawLabel(mem, T(L"Thème", L"Theme"), r, g.fontCardTitle, g.theme.text,
+              leftEllipsis);
     const wchar_t* themeSubtitle =
-        g.themeMode == 1   ? L"Clair (choix manuel)"
-        : g.themeMode == 2 ? L"Sombre (choix manuel)"
-                           : L"Suit le réglage Windows";
+        g.themeMode == 1   ? T(L"Clair (choix manuel)", L"Light (manual)")
+        : g.themeMode == 2 ? T(L"Sombre (choix manuel)", L"Dark (manual)")
+                           : T(L"Suit le réglage Windows",
+                               L"Follows Windows setting");
     r = {contentLeft, layout.theme.top + Px(34), themeTextRight,
          layout.theme.top + Px(54)};
     DrawLabel(mem, themeSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
+
+    const int langTextRight = layout.langAutoButton.left - Px(8);
+    r = {contentLeft, layout.lang.top + Px(10), langTextRight,
+         layout.lang.top + Px(34)};
+    DrawLabel(mem, T(L"Langue", L"Language"), r, g.fontCardTitle, g.theme.text,
+              leftEllipsis);
+    const wchar_t* langSubtitle =
+        g.langMode == 1   ? T(L"Français (choix manuel)", L"French (manual)")
+        : g.langMode == 2 ? T(L"Anglais (choix manuel)", L"English (manual)")
+                          : T(L"Suit le réglage Windows",
+                              L"Follows Windows setting");
+    r = {contentLeft, layout.lang.top + Px(34), langTextRight,
+         layout.lang.top + Px(54)};
+    DrawLabel(mem, langSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
 
     // Carte État : grille de 3 colonnes x 2 lignes.
     const int sx = layout.status.left + Px(12);
@@ -1039,9 +1113,10 @@ void PaintWindow(HWND hwnd) {
     if (status.pid) {
         _snwprintf_s(pidText, _TRUNCATE, L"pid %lu", status.pid);
     }
-    std::wstring hookText = L"Non";
+    std::wstring hookText = T(L"Non", L"No");
     if (status.hookPid && status.hookPid == status.pid) {
-        hookText = status.hookEarly ? L"Hooké (précoce)" : L"Hooké (tardif)";
+        hookText = status.hookEarly ? T(L"Hooké (précoce)", L"Hooked (early)")
+                                    : T(L"Hooké (tardif)", L"Hooked (late)");
     }
     struct Item {
         const wchar_t* label;
@@ -1049,13 +1124,20 @@ void PaintWindow(HWND hwnd) {
         COLORREF color;
     };
     const Item items[6] = {
-        {L"Réglage", status.enabled ? L"Activé" : L"Désactivé", g.theme.text},
-        {L"Agent", status.agent ? L"En cours" : L"Arrêté", g.theme.text},
+        {T(L"Réglage", L"Setting"),
+         status.enabled ? T(L"Activé", L"Enabled") : T(L"Désactivé", L"Disabled"),
+         g.theme.text},
+        {L"Agent", status.agent ? T(L"En cours", L"Running")
+                                : T(L"Arrêté", L"Stopped"),
+         g.theme.text},
         {L"Explorer", pidText, g.theme.text},
         {L"Payload", hookText, g.theme.text},
-        {L"Icône Volume", status.masked() ? L"Masquée" : L"Visible",
+        {T(L"Icône Volume", L"Volume icon"),
+         status.masked() ? T(L"Masquée", L"Hidden") : T(L"Visible", L"Visible"),
          status.masked() ? g.theme.green : g.theme.muted},
-        {L"Démarrage auto", g.autostartWanted ? L"Activé" : L"Désactivé",
+        {T(L"Démarrage auto", L"Autostart"),
+         g.autostartWanted ? T(L"Activé", L"Enabled")
+                           : T(L"Désactivé", L"Disabled"),
          g.theme.text},
     };
     for (int i = 0; i < 6; ++i) {
@@ -1073,12 +1155,13 @@ void PaintWindow(HWND hwnd) {
 
     r = {layout.logs.left + Px(12), layout.logs.top + Px(8),
          layout.logs.right - Px(12), layout.logs.top + Px(32)};
-    DrawLabel(mem, L"Journaux", r, g.fontCardTitle, g.theme.text, leftEllipsis);
+    DrawLabel(mem, T(L"Journaux", L"Logs"), r, g.fontCardTitle, g.theme.text,
+              leftEllipsis);
     if (ReadDword(L"Log") == 0) {
         RECT right = {layout.logs.left + Px(120), layout.logs.top + Px(8),
                       layout.logs.right - Px(12), layout.logs.top + Px(32)};
-        DrawLabel(mem, L"Journaux désactivés (Log=0)", right, g.fontSmall,
-                  g.theme.muted,
+        DrawLabel(mem, T(L"Journaux désactivés (Log=0)", L"Logs disabled (Log=0)"),
+                  right, g.fontSmall, g.theme.muted,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
@@ -1118,13 +1201,19 @@ void PaintWindow(HWND hwnd) {
 // ---------------------------------------------------------------------------
 // État et actions
 // ---------------------------------------------------------------------------
+void SetButtonText(HWND button, const std::wstring& text) {
+    wchar_t oldText[256];
+    if (GetWindowTextW(button, oldText, 256) == 0 || text != oldText) {
+        SetWindowTextW(button, text.c_str());
+    }
+}
+
 void Refresh() {
     if (!g.window) {
         return;
     }
 
     const StatusInfo status = ReadStatus();
-    wchar_t oldText[256];
 
     // Répercute un changement de la clé Run fait par le CLI (autostart on/off)
     // quand aucune opération on/off de l'interface n'est en cours.
@@ -1137,20 +1226,26 @@ void Refresh() {
         }
     }
 
-    std::wstring toggleName =
-        status.enabled ? L"Masquer l'icône Volume (activé)"
-                       : L"Masquer l'icône Volume (désactivé)";
-    if (GetWindowTextW(g.toggle, oldText, 256) == 0 ||
-        toggleName != oldText) {
-        SetWindowTextW(g.toggle, toggleName.c_str());
-    }
-    std::wstring autoName =
-        g.autostartWanted ? L"Démarrer avec Windows (activé)"
-                          : L"Démarrer avec Windows (désactivé)";
-    if (GetWindowTextW(g.autostart, oldText, 256) == 0 ||
-        autoName != oldText) {
-        SetWindowTextW(g.autostart, autoName.c_str());
-    }
+    SetButtonText(
+        g.toggle,
+        status.enabled
+            ? T(L"Masquer l'icône Volume (activé)",
+                L"Hide the Volume icon (enabled)")
+            : T(L"Masquer l'icône Volume (désactivé)",
+                L"Hide the Volume icon (disabled)"));
+    SetButtonText(
+        g.autostart,
+        g.autostartWanted
+            ? T(L"Démarrer avec Windows (activé)",
+                L"Start with Windows (enabled)")
+            : T(L"Démarrer avec Windows (désactivé)",
+                L"Start with Windows (disabled)"));
+    SetButtonText(g.themeAuto, T(L"Auto", L"Auto"));
+    SetButtonText(g.themeLight, T(L"Clair", L"Light"));
+    SetButtonText(g.themeDark, T(L"Sombre", L"Dark"));
+    SetButtonText(g.langAuto, T(L"Auto", L"Auto"));
+    SetButtonText(g.langFr, T(L"Français", L"French"));
+    SetButtonText(g.langEn, T(L"Anglais", L"English"));
 
     if (g.enabled != (status.enabled != 0)) {
         g.enabled = status.enabled != 0;
@@ -1213,7 +1308,30 @@ void RefreshTheme() {
     InvalidateRect(g.window, nullptr, TRUE);
     InvalidateRect(g.toggle, nullptr, TRUE);
     InvalidateRect(g.autostart, nullptr, TRUE);
-    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark}) {
+    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark, g.langAuto,
+                        g.langFr, g.langEn}) {
+        if (button) {
+            InvalidateRect(button, nullptr, TRUE);
+        }
+    }
+}
+
+void RefreshLanguage() {
+    if (!ComputeLanguage() || !g.window) {
+        return;
+    }
+    SetWindowTextW(g.window,
+                   T(L"SoundIconHider — icône Volume",
+                     L"SoundIconHider — Volume icon"));
+    // Le texte « aucun journal » et les noms des contrôles changent de langue.
+    g.agentStamp.valid = false;
+    g.payloadStamp.valid = false;
+    g.lastAgentLog.clear();
+    g.lastPayloadLog.clear();
+    Refresh();
+    InvalidateRect(g.window, nullptr, TRUE);
+    for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
+                        g.themeDark, g.langAuto, g.langFr, g.langEn}) {
         if (button) {
             InvalidateRect(button, nullptr, TRUE);
         }
@@ -1223,7 +1341,8 @@ void RefreshTheme() {
 void RunCli(const wchar_t* args) {
     std::wstring exe = ModulePath(L"SoundIconHider.exe");
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        ShowError(L"SoundIconHider.exe est introuvable à côté de l'interface.");
+        ShowError(T(L"SoundIconHider.exe est introuvable à côté de l'interface.",
+                    L"SoundIconHider.exe was not found next to the interface."));
         return;
     }
     std::wstring cmd = L"\"" + exe + L"\" " + args;
@@ -1232,7 +1351,8 @@ void RunCli(const wchar_t* args) {
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        ShowError(L"Impossible de lancer SoundIconHider.exe.");
+        ShowError(T(L"Impossible de lancer SoundIconHider.exe.",
+                    L"Unable to start SoundIconHider.exe."));
         return;
     }
     CloseHandle(pi.hThread);
@@ -1266,8 +1386,10 @@ void OnTimer() {
     }
     if (failed) {
         ShowError(code == 1
-                      ? L"L'opération n'a pas abouti (icône non masquée ou restauration non confirmée). Consultez les journaux."
-                      : L"Erreur : fichiers manquants ou clé de démarrage inaccessible. Consultez les journaux.");
+                      ? T(L"L'opération n'a pas abouti (icône non masquée ou restauration non confirmée). Consultez les journaux.",
+                          L"The operation did not complete (icon not hidden or restoration not confirmed). Check the logs.")
+                      : T(L"Erreur : fichiers manquants ou clé de démarrage inaccessible. Consultez les journaux.",
+                          L"Error: missing files or autostart key inaccessible. Check the logs."));
     }
     // Fenêtre minimisée : ne rafraîchit l'état que toutes les 2 s.
     if (!failed && IsIconic(g.window)) {
@@ -1277,25 +1399,29 @@ void OnTimer() {
     } else {
         g.minimizedTicks = 0;
     }
+    RefreshLanguage();
     RefreshTheme();
     Refresh();
 }
 
 void Layout(int width, int height) {
     if (!g.logAgent || !g.logPayload || !g.toggle || !g.autostart ||
-        !g.themeAuto || !g.themeLight || !g.themeDark) {
+        !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
+        !g.langFr || !g.langEn) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
-    const HWND controls[7] = {g.toggle,      g.autostart,    g.themeAuto,
-                              g.themeLight,  g.themeDark,    g.logAgent,
-                              g.logPayload};
-    const RECT rects[7] = {layout.toggleButton,   layout.autoButton,
-                           layout.themeAutoButton, layout.themeLightButton,
-                           layout.themeDarkButton, layout.logAgent,
-                           layout.logPayload};
-    HDWP hdwp = BeginDeferWindowPos(7);
-    for (int i = 0; i < 7; ++i) {
+    const HWND controls[10] = {g.toggle,      g.autostart,    g.themeAuto,
+                               g.themeLight,  g.themeDark,    g.langAuto,
+                               g.langFr,      g.langEn,       g.logAgent,
+                               g.logPayload};
+    const RECT rects[10] = {layout.toggleButton,     layout.autoButton,
+                            layout.themeAutoButton,  layout.themeLightButton,
+                            layout.themeDarkButton,  layout.langAutoButton,
+                            layout.langFrButton,     layout.langEnButton,
+                            layout.logAgent,         layout.logPayload};
+    HDWP hdwp = BeginDeferWindowPos(10);
+    for (int i = 0; i < 10; ++i) {
         const int w = rects[i].right - rects[i].left;
         const int h = rects[i].bottom - rects[i].top;
         if (hdwp) {
@@ -1364,7 +1490,8 @@ void RecreateAppFonts() {
     }
     InvalidateRect(g.toggle, nullptr, TRUE);
     InvalidateRect(g.autostart, nullptr, TRUE);
-    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark}) {
+    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark, g.langAuto,
+                        g.langFr, g.langEn}) {
         if (button) {
             InvalidateRect(button, nullptr, TRUE);
         }
@@ -1383,6 +1510,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
         g.window = hwnd;
+        if (!g.langReady) {
+            ComputeLanguage();
+        }
         if (!g.themeReady) {
             ComputeTheme();
         }
@@ -1393,33 +1523,48 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         HINSTANCE inst = reinterpret_cast<HINSTANCE>(
             GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
         g.toggle = CreateWindowExW(
-            0, L"BUTTON", L"Masquer l'icône Volume",
+            0, L"BUTTON", T(L"Masquer l'icône Volume", L"Hide the Volume icon"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdToggle)), inst,
             nullptr);
         g.autostart = CreateWindowExW(
-            0, L"BUTTON", L"Démarrer avec Windows",
+            0, L"BUTTON", T(L"Démarrer avec Windows", L"Start with Windows"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdAutostart)), inst,
             nullptr);
         g.autostartWanted = RunEntryExists();
         g.themeAuto = CreateWindowExW(
-            0, L"BUTTON", L"Auto",
+            0, L"BUTTON", T(L"Auto", L"Auto"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdThemeAuto)), inst,
             nullptr);
         g.themeLight = CreateWindowExW(
-            0, L"BUTTON", L"Clair",
+            0, L"BUTTON", T(L"Clair", L"Light"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdThemeLight)), inst,
             nullptr);
         g.themeDark = CreateWindowExW(
-            0, L"BUTTON", L"Sombre",
+            0, L"BUTTON", T(L"Sombre", L"Dark"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdThemeDark)), inst,
             nullptr);
+        g.langAuto = CreateWindowExW(
+            0, L"BUTTON", T(L"Auto", L"Auto"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLangAuto)), inst,
+            nullptr);
+        g.langFr = CreateWindowExW(
+            0, L"BUTTON", T(L"Français", L"French"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLangFr)), inst,
+            nullptr);
+        g.langEn = CreateWindowExW(
+            0, L"BUTTON", T(L"Anglais", L"English"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLangEn)), inst,
+            nullptr);
         for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
-                            g.themeDark}) {
+                            g.themeDark, g.langAuto, g.langFr, g.langEn}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
         const wchar_t* logClass = g.richEdit ? L"RICHEDIT50W" : L"EDIT";
@@ -1468,6 +1613,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g.minimizedTicks = 0;
             Layout(LOWORD(lParam), HIWORD(lParam));
             if (wasMinimized) {
+                RefreshLanguage();
                 RefreshTheme();
                 Refresh();
             }
@@ -1551,11 +1697,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (item->CtlID == kIdThemeAuto || item->CtlID == kIdThemeLight ||
             item->CtlID == kIdThemeDark) {
             const int mode = static_cast<int>(item->CtlID) - kIdThemeAuto;
-            const wchar_t* label = mode == 0   ? L"Auto"
-                                   : mode == 1 ? L"Clair"
-                                               : L"Sombre";
+            const wchar_t* label =
+                mode == 0   ? T(L"Auto", L"Auto")
+                : mode == 1 ? T(L"Clair", L"Light")
+                            : T(L"Sombre", L"Dark");
             DrawThemeSegment(item->hDC, item->rcItem, label,
                              g.themeMode == mode, focus);
+            return TRUE;
+        }
+        if (item->CtlID == kIdLangAuto || item->CtlID == kIdLangFr ||
+            item->CtlID == kIdLangEn) {
+            const int mode = static_cast<int>(item->CtlID) - kIdLangAuto;
+            const wchar_t* label =
+                mode == 0 ? L"Auto" : mode == 1 ? L"FR" : L"EN";
+            DrawThemeSegment(item->hDC, item->rcItem, label,
+                             g.langMode == mode, focus);
             return TRUE;
         }
         return FALSE;
@@ -1572,7 +1728,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 InvalidateRect(hwnd, nullptr, FALSE);
                 Refresh();
             } else {
-                ShowError(L"Impossible de modifier la clé de démarrage automatique (agent introuvable ou accès refusé).");
+                ShowError(T(L"Impossible de modifier la clé de démarrage automatique (agent introuvable ou accès refusé).",
+                            L"Unable to modify the autostart key (agent not found or access denied)."));
             }
         } else if (HIWORD(wParam) == BN_CLICKED &&
                    LOWORD(wParam) >= kIdThemeAuto &&
@@ -1582,11 +1739,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 WriteDword(L"GuiTheme", static_cast<DWORD>(mode));
                 RefreshTheme();
             }
+        } else if (HIWORD(wParam) == BN_CLICKED &&
+                   LOWORD(wParam) >= kIdLangAuto &&
+                   LOWORD(wParam) <= kIdLangEn) {
+            const int mode = static_cast<int>(LOWORD(wParam)) - kIdLangAuto;
+            if (mode != g.langMode) {
+                WriteDword(L"Lang", static_cast<DWORD>(mode));
+                RefreshLanguage();
+                Refresh();
+            }
         }
         return 0;
     case WM_SETTINGCHANGE:
         if (lParam && wcscmp(reinterpret_cast<LPCWSTR>(lParam),
                               L"ImmersiveColorSet") == 0) {
+            RefreshLanguage();
             RefreshTheme();
         }
         return 0;
@@ -1727,6 +1894,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         windowY = y;
     }
 
+    ComputeLanguage();
     ComputeTheme();
     g.richEdit = LoadLibraryW(L"msftedit.dll") != nullptr;
 
@@ -1757,7 +1925,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     }
 
     HWND hwnd = CreateWindowExW(
-        0, kWindowClass, L"SoundIconHider — icône Volume",
+        0, kWindowClass,
+        T(L"SoundIconHider — icône Volume", L"SoundIconHider — Volume icon"),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, windowX, windowY,
         Px(windowW), Px(windowH), nullptr, nullptr, instance, nullptr);
     if (!hwnd) {

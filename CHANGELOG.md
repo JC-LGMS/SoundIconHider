@@ -37,6 +37,47 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Multilingue français / anglais
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — application uniquement en français** : interface, CLI, agent
+  et payload étaient figés en français. → Multilingue FR/EN avec réglage
+  `Lang` (0 auto = langue Windows, 1 français, 2 anglais), disponible dans
+  l'interface (carte « Langue » `Auto`/`FR`/`EN`) et en CLI
+  (`lang auto|fr|en`, alias `francais`/`french`/`english`/`anglais`).
+- ⚠️ **Limite** : les lignes déjà écrites dans `agent.log`/`payload.log`
+  conservent leur langue d'origine ; seules les nouvelles lignes suivent le
+  réglage. Les journaux désactivés/erreurs sont reconnus dans les deux
+  langues par l'interface.
+- ⚠️ **Non testé** : Windows dont la langue système n'est ni le français ni
+  l'anglais (`Auto` bascule alors sur l'anglais par défaut).
+
+### Ajouts
+
+- `src\common\Lang.h` : lecture de `Lang`, détection de la langue Windows
+  (`GetUserDefaultUILanguage`), assistant de traduction `Tr`.
+- Interface : carte « Langue » avec segments `Auto`/`FR`/`EN`, titre de
+  fenêtre, textes, infobulles/états et noms accessibles des contrôles
+  traduits ; bascule à chaud (timer 500 ms) y compris via le CLI.
+- CLI : commande `lang`, sortie `status` et messages/erreurs traduits ;
+  agent et payload traduisent leurs messages de journal (l'interface colore
+  les erreurs/avertissements en français et en anglais).
+- README (commandes, tableau de parité GUI/CLI, clé `Lang`) et
+  `tools\smoke_test.ps1` (tests `lang`, 24 vérifications) mis à jour.
+
+### Tests
+
+- CLI : `lang en` → `status` en anglais (`Setting : enabled (on)`), usage
+  anglais ; `lang fr` → statut français ; `lang auto` → retour à la langue
+  Windows ; `lang rose` → code 2 ; `smoke_test.ps1` 24/24 OK.
+- GUI : bascule à chaud via CLI puis via les boutons `FR`/`EN`/`Auto` ;
+  captures contrôlées en français et en anglais (textes, titre, cartes
+  Thème/Langue/État/Journaux, aucun débordement à la largeur 440 DIP).
+- Journaux : après `lang en`, `off`/`on --log` produisent bien
+  `Enabled=0, stopping`, `(last=...)`, `Restoring the volume icon`,
+  `Hiding the volume icon` dans les journaux ; retour en `auto` (français).
+
 ## 2026-12-21 — Corrections du second audit
 
 ### ⚠️ Erreurs et problèmes

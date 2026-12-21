@@ -38,6 +38,7 @@
 #include <winrt/Windows.UI.Xaml.h>
 
 #include "MinHook.h"
+#include "../common/Lang.h"
 
 #undef GetCurrentTime
 
@@ -63,6 +64,10 @@ constexpr BYTE kExpectedPrologue[] = {
 
 constexpr wchar_t kRegSubKey[] = L"Software\\SoundIconHider";
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
+
+const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
+    return sih::Tr(sih::ResolveLang(), fr, en);
+}
 
 // ---------------------------------------------------------------------------
 // Journal de debug (activé par HKCU\Software\SoundIconHider\Log = 1)
@@ -123,7 +128,9 @@ bool WriteRegDword(const wchar_t* name, DWORD value) {
     if (res != ERROR_SUCCESS) {
         static std::atomic<bool> logged{false};
         if (!logged.exchange(true)) {
-            Log(L"Échec d'écriture registre %s (err=%ld)", name, res);
+            Log(T(L"Échec d'écriture registre %s (err=%ld)",
+                  L"Registry write failed %s (err=%ld)"),
+                name, res);
         }
         return false;
     }
@@ -292,7 +299,8 @@ std::optional<int> UpdateWrapGridHiddenItems(
     const std::function<bool(FrameworkElement)>& isContainerHidden) {
     auto itemsControl = Controls::ItemsControl::GetItemsOwner(wrapGrid);
     if (!itemsControl) {
-        Log(L"UpdateWrapGridHiddenItems: pas d'ItemsControl");
+        Log(T(L"UpdateWrapGridHiddenItems: pas d'ItemsControl",
+              L"UpdateWrapGridHiddenItems: no ItemsControl"));
         return std::nullopt;
     }
 
@@ -324,7 +332,8 @@ std::optional<int> UpdateWrapGridHiddenItems(
     double itemHeight = wrapGrid.ItemHeight();
     if (wrapGrid.Orientation() != Controls::Orientation::Horizontal ||
         columns < 1 || !(itemWidth > 0) || !(itemHeight > 0)) {
-        Log(L"UpdateWrapGridHiddenItems: WrapGrid non géré");
+        Log(T(L"UpdateWrapGridHiddenItems: WrapGrid non géré",
+              L"UpdateWrapGridHiddenItems: WrapGrid not handled"));
         return visibleCount;
     }
 
@@ -413,7 +422,9 @@ bool UpdateControlCenterButtonStackPanel(FrameworkElement stackPanel) {
     EnumChildElements(stackPanel, [&](FrameworkElement child) {
         auto childClassName = winrt::get_class_name(child);
         if (childClassName != L"Windows.UI.Xaml.Controls.ContentPresenter") {
-            Log(L"StackPanel: enfant non géré %s", childClassName.c_str());
+            Log(T(L"StackPanel: enfant non géré %s",
+                  L"StackPanel: unsupported child %s"),
+                childClassName.c_str());
             return false;
         }
 
@@ -467,7 +478,8 @@ void UpdateControlCenterButtonPanel(FrameworkElement panel) {
     FrameworkElement controlCenterButton =
         GetParentElementByName(panel, L"ControlCenterButton");
     if (!controlCenterButton) {
-        Log(L"UpdateControlCenterButtonPanel: ControlCenterButton introuvable");
+        Log(T(L"UpdateControlCenterButtonPanel: ControlCenterButton introuvable",
+              L"UpdateControlCenterButtonPanel: ControlCenterButton not found"));
         return;
     }
 
@@ -531,7 +543,8 @@ void ApplyControlCenterButtonIconStyle(FrameworkElement iconView) {
         (child = FindChildByName(child, L"InnerTextBlock"))) {
         innerTextBlock = child.as<Controls::TextBlock>();
     } else {
-        Log(L"Apply: InnerTextBlock introuvable");
+        Log(T(L"Apply: InnerTextBlock introuvable",
+              L"Apply: InnerTextBlock not found"));
         return;
     }
 
@@ -546,7 +559,9 @@ void ApplyControlCenterButtonIconStyle(FrameworkElement iconView) {
     bool hide = g_enabled.load();
     bool hidden = textIconContent.Visibility() == Visibility::Collapsed;
     if (hide != hidden) {
-        Log(L"%s icône volume", hide ? L"Masquage de l'" : L"Restauration de l'");
+        Log(hide ? T(L"Masquage de l' icône volume", L"Hiding the volume icon")
+                 : T(L"Restauration de l' icône volume",
+                     L"Restoring the volume icon"));
         textIconContent.Visibility(hide ? Visibility::Collapsed
                                         : Visibility::Visible);
         if (auto control = iconView.try_as<Controls::Control>()) {
@@ -728,7 +743,8 @@ void HookSystemTray(HMODULE module, bool early) {
     if (timeDateStamp != kExpectedTimeDateStamp ||
         sizeOfImage != kExpectedSizeOfImage) {
         g_hookUnsupported.store(true);
-        QueueLog(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
+        QueueLog(T(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
+                   L"SystemTray.dll not supported (timestamp %08X, size %X)"),
                  timeDateStamp, sizeOfImage);
         return;
     }
@@ -736,20 +752,26 @@ void HookSystemTray(HMODULE module, bool early) {
     BYTE* target = reinterpret_cast<BYTE*>(module) + kIconViewCtorRva;
     if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
         g_hookUnsupported.store(true);
-        QueueLog(L"Prologue inattendu à RVA %X", kIconViewCtorRva);
+        QueueLog(T(L"Prologue inattendu à RVA %X",
+                   L"Unexpected prologue at RVA %X"),
+                 kIconViewCtorRva);
         return;
     }
 
     MH_STATUS status = MH_CreateHook(target, reinterpret_cast<LPVOID>(&IconViewCtorHook),
                                      reinterpret_cast<LPVOID*>(&g_iconViewCtorOriginal));
     if (status != MH_OK) {
-        QueueLog(L"MH_CreateHook a échoué: %d", static_cast<int>(status));
+        QueueLog(T(L"MH_CreateHook a échoué: %d",
+                   L"MH_CreateHook failed: %d"),
+                 static_cast<int>(status));
         return;
     }
     status = MH_EnableHook(target);
     if (status != MH_OK) {
         MH_RemoveHook(target);
-        QueueLog(L"MH_EnableHook a échoué: %d", static_cast<int>(status));
+        QueueLog(T(L"MH_EnableHook a échoué: %d",
+                   L"MH_EnableHook failed: %d"),
+                 static_cast<int>(status));
         return;
     }
 
@@ -758,7 +780,9 @@ void HookSystemTray(HMODULE module, bool early) {
     // (early=0, icônes existantes non masquées → l'agent redémarre explorer).
     g_hookDone.store(true);
     QueueHookStatus(GetCurrentProcessId(), early);
-    QueueLog(L"Hook IconView::IconView installé (%p)", target);
+    QueueLog(T(L"Hook IconView::IconView installé (%p)",
+               L"Hook IconView::IconView installed (%p)"),
+             target);
 }
 
 // ---------------------------------------------------------------------------
@@ -821,7 +845,8 @@ DWORD WINAPI InitThread(LPVOID) {
 
     MH_STATUS status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {
-        Log(L"MH_Initialize a échoué: %d", static_cast<int>(status));
+        Log(T(L"MH_Initialize a échoué: %d", L"MH_Initialize failed: %d"),
+            static_cast<int>(status));
         g_hookUnsupported.store(true);
         return 0;
     }

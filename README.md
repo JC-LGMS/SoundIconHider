@@ -21,8 +21,12 @@ XAML de la barre des tâches.
   détaillé, journaux Agent et Payload colorés (les erreurs et avertissements
   sont mis en évidence), thème clair/sombre `Auto` ou manuel (avec palette
   système en mode Contraste élevé) reprenant la couleur d'accentuation
-  Windows, adaptation aux écrans de DPI différents, mémorisation de la
-  position et de la taille de la fenêtre.
+  Windows, **langue française ou anglaise** (`Auto` suit Windows, choix
+  manuel `FR`/`EN`), adaptation aux écrans de DPI différents, mémorisation de
+  la position et de la taille de la fenêtre.
+- Multilingue français / anglais sur toute l'application : interface, CLI,
+  messages de l'agent et du payload ; les journaux déjà écrits conservent
+  leur langue d'origine.
 
 ## Utilisation
 
@@ -41,6 +45,9 @@ cd bin
 .\SoundIconHider.exe theme auto      # thème de l'interface : suit Windows
 .\SoundIconHider.exe theme light     # thème clair (alias : clair)
 .\SoundIconHider.exe theme dark      # thème sombre (alias : sombre)
+.\SoundIconHider.exe lang auto       # langue : suit Windows
+.\SoundIconHider.exe lang fr         # français (alias : francais, french)
+.\SoundIconHider.exe lang en         # anglais (alias : english, anglais)
 ```
 
 Toutes les options de l'interface graphique sont accessibles en ligne de
@@ -53,7 +60,8 @@ GUI/CLI :
 | Démarrer avec Windows | `autostart on\|off` | Ajoute/retire uniquement la valeur Run, sans couper l'agent en cours |
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
-| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème |
+| Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
+| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème, langue |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
   `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
@@ -83,7 +91,7 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
 - `HKCU\Software\SoundIconHider` : `Enabled`, `Log`, `HookPid`, `HookEarly`,
   `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
-  `GuiWidth`, `GuiHeight`, `GuiTheme`.
+  `GuiWidth`, `GuiHeight`, `GuiTheme`, `Lang`.
 
 ## Fonctionnement
 
@@ -200,9 +208,10 @@ Limites connues :
 ```
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + smoke test CLI)
+src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
 src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
-src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, journaux)
+src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
 src\SoundIconHider.rc                  ressource icône des .exe
 src\SoundIconHider.ico                 icône multi-tailles (16 à 256 px)
 assets\appicon.png                     source 1024 px de l'icône
