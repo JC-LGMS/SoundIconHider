@@ -62,6 +62,10 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Corrigé — échec registre du payload jamais journalisé si `Log=0` au
   premier échec** : `logged` n'est armé que si les journaux sont actifs ; un
   échec ultérieur avec `Log=1` est bien écrit.
+- ⚠️ **Corrigé — smoke test dépendant de la langue de Windows** : sur le
+  runner CI anglais, `status affiche le theme clair/sombre` échouait car la
+  sortie était en anglais ; les motifs acceptent désormais `clair|light` et
+  `sombre|dark`.
 - ⚠️ **Corrigé — documentation** : `Lang` ajouté à la liste des valeurs
   sauvegardées par `smoke_test.ps1` dans `README.md` ; limite « langue
   système non FR/EN → anglais » ajoutée dans les deux README ; nouveaux

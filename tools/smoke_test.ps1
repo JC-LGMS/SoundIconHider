@@ -80,11 +80,11 @@ try {
   $r = Invoke-Cli @('theme', 'light')
   Check ($r.Code -eq 0 -and (Get-RegDword 'GuiTheme') -eq 1) 'theme light -> GuiTheme=1'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'clair') 'status affiche le theme clair'
+  Check ($r.Out -match '(clair|light)') 'status affiche le theme clair'
   $r = Invoke-Cli @('theme', 'dark')
   Check ($r.Code -eq 0 -and (Get-RegDword 'GuiTheme') -eq 2) 'theme dark -> GuiTheme=2'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'sombre') 'status affiche le theme sombre'
+  Check ($r.Out -match '(sombre|dark)') 'status affiche le theme sombre'
   $r = Invoke-Cli @('theme', 'clair')
   Check ($r.Code -eq 0 -and (Get-RegDword 'GuiTheme') -eq 1) 'alias clair -> GuiTheme=1'
   $r = Invoke-Cli @('theme', 'auto')
