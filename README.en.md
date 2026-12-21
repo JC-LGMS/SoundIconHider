@@ -21,17 +21,21 @@ any effect. This tool acts directly on the taskbar XAML UI.
 - CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
   `install`/`uninstall`, `version`), resident agent and automatic startup at
   sign-in.
-- Graphical interface: Enable / Start with Windows / Failure notification
-  switches, Volume / Network / Battery segment selection, detailed status,
-  colour-coded Agent and Payload logs (errors and warnings are highlighted),
-  **clickable log file names** (opens Explorer with the file selected) and a
-  **trash button with confirmation** to clear application logs, an **About**
-  panel, an **Install / Uninstall** button into
-  `%LOCALAPPDATA%\Programs\SoundIconHider`, version number centred at the
-  bottom of the window, light/dark `Auto` or manual theme (using the system
-  palette in High Contrast mode) following the Windows accent colour,
-  **French or English UI** (`Auto` follows Windows, manual `FR`/`EN`),
-  mixed-DPI monitor support, and window position/size persistence.
+- Interface graphique réorganisée en cartes : **Masquage** (activation +
+  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons),
+  **Démarrage et alertes** (démarrage avec Windows + notification d'échec),
+  **Apparence** (thème + langue), **État** et **Journaux** ; état détaillé,
+  journaux Agent et Payload colorés (les erreurs et avertissements sont mis en
+  évidence), **noms de fichiers de journaux cliquables** (ouvre l'explorateur
+  sur le fichier) et **poubelle avec confirmation** pour vider les journaux,
+  panneau **« À propos »**, bouton **Installer / Désinstaller** dans
+  `%LOCALAPPDATA%\Programs\SoundIconHider` avec un **« ? » d'aide** (infobulle
+  expliquant l'installation), numéro de version centré en pied de fenêtre,
+  thème clair/sombre `Auto` ou manuel (avec palette système en mode Contraste
+  élevé) reprenant la couleur d'accentuation Windows, **langue française ou
+  anglaise** (`Auto` suit Windows, choix manuel `FR`/`EN`), adaptation aux
+  écrans de DPI différents, mémorisation de la position et de la taille de la
+  fenêtre.
 - Automatic `SystemTray.dll` detection by signature (no hard-coded RVA or
   `TimeDateStamp`) and a system notification when masking fails (can be
   disabled, `Notify`).
@@ -87,7 +91,7 @@ feature must keep this GUI/CLI parity:
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\SoundIconHider`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.1.0`; version is also shown centred at the bottom of the window and in `status` |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.1.1`; version is also shown centred at the bottom of the window and in `status` |
 | Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
@@ -277,7 +281,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.1.0)
+src\common\Version.h                  shared version (1.1.1)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)

@@ -31,8 +31,57 @@ Toutes les dates sont au format AAAA-MM-JJ.
   `SoundIconHiderPayload.dll` chargée dans explorer ne peut pas être écrasée
   (nouveau fichier écrit en `.new`). Fermer l'interface, arrêter l'agent et
   faire `off` + redémarrer explorer avant de recompiler.
-- ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
-  la ligne.
+- ⚠️ **Largeur (480 DIP)** : fenêtre élargie pour loger les pictogrammes des
+  icônes ; les lignes de journal longues passent à la ligne.
+- ⚠️ **Infobulle d'aide** : le « ? » à côté d'Installer utilise le contrôle
+  tooltip standard de Windows (fond clair même avec le thème sombre de
+  l'application) et s'affiche au survol ; texte accessible du bouton défini
+  pour les lecteurs d'écran.
+
+## 2026-12-21 — Version 1.1.1 : interface réorganisée, icônes sur les boutons, aide à l'installation
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Limite — infobulle système** : l'aide de l'installation est une
+  infobulle standard Windows (apparence claire en thème sombre), déclenchée
+  au survol du « ? » ; le texte français/anglais et la mise à jour à chaud
+  lors du changement de langue sont vérifiés par captures.
+- ⚠️ **Limite — largeur de fenêtre** : passage de 440 à 480 DIP pour loger
+  les libellés + pictogrammes sans troncature ; une largeur mémorisée plus
+  petite est ramenée à 480 DIP à l'ouverture, la hauteur n'est pas modifiée.
+- ⚠️ **Non testé** : lecteur d'écran sur le bouton « ? » (libellé accessible
+  `Aide sur l'installation`/`Install help` défini), redémarrage complet de
+  Windows, autre compte utilisateur.
+- ✅ **Aucune régression CLI/payload** : code de l'agent et du payload
+  inchangé, seule la version partagée passe à 1.1.1 ; smoke test CLI rejoué.
+
+### Nouveautés
+
+- **Interface réorganisée en cartes** : *Masquage* (activation + choix des
+  icônes), *Démarrage et alertes* (démarrage avec Windows + notification
+  d'échec), *Apparence* (thème + langue), *État*, *Journaux* ; séparateurs
+  internes entre les lignes, pied de fenêtre avec *À propos*, version centrée,
+  aide et *Installer*.
+- **Pictogrammes sur les boutons d'icônes système** : haut-parleur (Volume),
+  globe (Réseau), batterie (Batterie), dessinés en vectoriel GDI+ à gauche du
+  libellé ; boutons élargis en conséquence.
+- **Aide à l'installation** : bouton « ? » à côté d'Installer avec infobulle
+  expliquant ce que fait l'installation (copie dans
+  `%LOCALAPPDATA%\Programs\SoundIconHider`, raccourci Menu Démarrer, démarrage
+  avec Windows, sans droits administrateur) et la désinstallation ; texte
+  bilingue mis à jour à chaud.
+
+### Tests
+
+- Build OK ; captures GUI en français et en anglais (thème sombre) :
+  réorganisation lisible, pictogrammes nets, aucun débordement.
+- Infobulle d'installation vérifiée au survol du « ? » : texte complet en
+  français puis en anglais après changement de langue.
+- Interactions GUI : clic sur Réseau (`HideIcons` 1 → 3 → 1), bascule
+  principale (agent démarré, `VOLUME ABSENT`), démarrage avec Windows activé.
+- Non-régression CLI : smoke test 45 vérifications (version 1.1.1 OK),
+  classifieur 32 cas OK, `test_log_io` OK ; CI GitHub Actions (build +
+  tests) exécutée sur le commit poussé.
 
 ## 2026-12-21 — Version 1.1.0 : choix des icônes, À propos, installation, détection auto, notification
 

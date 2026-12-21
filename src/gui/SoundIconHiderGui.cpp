@@ -60,13 +60,14 @@ constexpr int kIdAbout = 114;
 constexpr int kIdInstall = 115;
 constexpr int kIdLogClear = 116;
 constexpr int kIdNotify = 117;
+constexpr int kIdInstallHelp = 118;
 constexpr DWORD kIconVolume = 1;
 constexpr DWORD kIconNetwork = 2;
 constexpr DWORD kIconBattery = 4;
 constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/SoundIconHider";
 constexpr wchar_t kAboutClass[] = L"SoundIconHiderAbout";
 constexpr size_t kMaxLogLines = 250;
-constexpr int kWindowWidth = 440;
+constexpr int kWindowWidth = 480;
 constexpr int kMinHeight = 740;
 constexpr int kDefaultHeight = 840;
 
@@ -131,6 +132,8 @@ struct App {
     HWND notify = nullptr;
     HWND about = nullptr;
     HWND install = nullptr;
+    HWND installHelp = nullptr;
+    HWND tooltip = nullptr;
     HWND logClear = nullptr;
     HWND logAgent = nullptr;
     HWND logPayload = nullptr;
@@ -213,11 +216,8 @@ std::wstring IconNames(DWORD bits) {
 
 struct LayoutRects {
     RECT main{};
-    RECT autoStart{};
-    RECT theme{};
-    RECT lang{};
-    RECT icons{};
-    RECT notify{};
+    RECT startup{};
+    RECT appearance{};
     RECT status{};
     RECT logs{};
     RECT toggleButton{};
@@ -234,6 +234,7 @@ struct LayoutRects {
     RECT notifyButton{};
     RECT aboutButton{};
     RECT installButton{};
+    RECT installHelpButton{};
     RECT footer{};
     RECT logClearButton{};
     RECT logAgentLabel{};
@@ -616,6 +617,51 @@ void ShowError(const wchar_t* text) {
     MessageBoxW(g.window, text, L"SoundIconHider", MB_ICONWARNING);
 }
 
+std::wstring InstallHelpText() {
+    return T(
+        L"Installer copie SoundIconHider dans %LOCALAPPDATA%\\Programs\\SoundIconHider, crée un raccourci dans le menu Démarrer et active le démarrage avec Windows, sans droits administrateur. Une fois installé, le même bouton permet de désinstaller (masquage désactivé, démarrage auto et raccourci retirés, journaux conservés).",
+        L"Install copies SoundIconHider to %LOCALAPPDATA%\\Programs\\SoundIconHider, creates a Start Menu shortcut and enables startup with Windows, without administrator rights. Once installed, the same button uninstalls it (masking disabled, autostart and shortcut removed, logs kept).");
+}
+
+void UpdateInstallTooltip() {
+    if (!g.tooltip || !g.installHelp) {
+        return;
+    }
+    std::wstring text = InstallHelpText();
+    TOOLINFOW ti{};
+    ti.cbSize = sizeof(ti);
+    ti.uFlags = TTF_IDISHWND;
+    ti.hwnd = g.window;
+    ti.uId = reinterpret_cast<UINT_PTR>(g.installHelp);
+    ti.lpszText = text.data();
+    SendMessageW(g.tooltip, TTM_UPDATETIPTEXTW, 0,
+                 reinterpret_cast<LPARAM>(&ti));
+}
+
+void InitInstallTooltip() {
+    g.tooltip = CreateWindowExW(
+        WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+        CW_USEDEFAULT, CW_USEDEFAULT, g.window, nullptr,
+        reinterpret_cast<HINSTANCE>(
+            GetWindowLongPtrW(g.window, GWLP_HINSTANCE)),
+        nullptr);
+    if (!g.tooltip) {
+        return;
+    }
+    std::wstring text = InstallHelpText();
+    TOOLINFOW ti{};
+    ti.cbSize = sizeof(ti);
+    ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd = g.window;
+    ti.uId = reinterpret_cast<UINT_PTR>(g.installHelp);
+    ti.lpszText = text.data();
+    SendMessageW(g.tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    SendMessageW(g.tooltip, TTM_SETMAXTIPWIDTH, 0, Px(340));
+    SendMessageW(g.tooltip, TTM_SETDELAYTIME, TTDT_INITIAL,
+                 MAKELPARAM(350, 0));
+}
+
 // Journaux : agent.log en UTF-8 (avec BOM), payload.log en UTF-16LE brut
 // (lecture de queue et fenêtre glissante dans LogIo.h).
 std::wstring LogDir() {
@@ -884,8 +930,51 @@ void DrawSwitch(HDC dc, const RECT& rc, bool on, bool disabled, bool focus) {
     }
 }
 
+void DrawTrayIconGlyph(Graphics& graphics, DWORD iconBit, REAL cx, REAL cy,
+                       REAL size, COLORREF color) {
+    const REAL left = cx - size / 2.0f;
+    const REAL top = cy - size / 2.0f;
+    if (iconBit == kIconVolume) {
+        SolidBrush fill(GdiColor(color));
+        PointF cone[] = {
+            {left + size * 0.08f, top + size * 0.36f},
+            {left + size * 0.28f, top + size * 0.36f},
+            {left + size * 0.54f, top + size * 0.14f},
+            {left + size * 0.54f, top + size * 0.86f},
+            {left + size * 0.28f, top + size * 0.64f},
+            {left + size * 0.08f, top + size * 0.64f},
+        };
+        graphics.FillPolygon(&fill, cone, 6);
+        Pen pen(GdiColor(color), 1.4f);
+        graphics.DrawArc(&pen, left + size * 0.42f, top + size * 0.28f,
+                         size * 0.30f, size * 0.44f, -55.0f, 110.0f);
+        graphics.DrawArc(&pen, left + size * 0.36f, top + size * 0.10f,
+                         size * 0.58f, size * 0.80f, -55.0f, 110.0f);
+    } else if (iconBit == kIconNetwork) {
+        Pen pen(GdiColor(color), 1.5f);
+        const REAL r = size * 0.42f;
+        graphics.DrawEllipse(&pen, cx - r, cy - r, r * 2, r * 2);
+        graphics.DrawLine(&pen, cx - r, cy, cx + r, cy);
+        graphics.DrawEllipse(&pen, cx - r * 0.48f, cy - r, r * 0.96f, r * 2);
+    } else if (iconBit == kIconBattery) {
+        Pen pen(GdiColor(color), 1.5f);
+        const REAL w = size * 0.72f;
+        const REAL h = size * 0.48f;
+        const REAL x = left + size * 0.04f;
+        const REAL y = cy - h / 2.0f;
+        GraphicsPath body;
+        AddRoundRect(body, x, y, w, h, size * 0.10f);
+        graphics.DrawPath(&pen, &body);
+        SolidBrush fill(GdiColor(color));
+        graphics.FillRectangle(&fill, x + w + 1, cy - h * 0.22f, size * 0.10f,
+                               h * 0.44f);
+        graphics.FillRectangle(&fill, x + w * 0.18f, y + h * 0.26f,
+                               w * 0.44f, h * 0.48f);
+    }
+}
+
 void DrawThemeSegment(HDC dc, const RECT& rc, const wchar_t* text,
-                      bool selected, bool focus) {
+                      bool selected, bool focus, DWORD iconBit = 0) {
     Graphics graphics(dc);
     graphics.SetSmoothingMode(SmoothingModeAntiAlias);
     graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
@@ -914,6 +1003,27 @@ void DrawThemeSegment(HDC dc, const RECT& rc, const wchar_t* text,
         Pen ring(GdiColor(selected ? g.theme.onAccent : g.theme.accent), 1.5f);
         graphics.DrawPath(&ring, &path);
     }
+    const COLORREF color = selected ? g.theme.onAccent : g.theme.muted;
+    if (iconBit != 0) {
+        HGDIOBJ old = SelectObject(dc, g.fontLogTitle);
+        SIZE textSize{};
+        GetTextExtentPoint32W(dc, text, lstrlenW(text), &textSize);
+        const int iconD = Px(15);
+        const int gap = Px(4);
+        const int total = iconD + gap + textSize.cx;
+        const int startX = rc.left + ((rc.right - rc.left) - total) / 2;
+        DrawTrayIconGlyph(graphics, iconBit, startX + iconD / 2.0f,
+                          (rc.top + rc.bottom) / 2.0f,
+                          static_cast<REAL>(iconD), color);
+        graphics.Flush();
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, color);
+        RECT tr = {startX + iconD + gap, rc.top, rc.right - Px(3), rc.bottom};
+        DrawTextW(dc, text, -1, &tr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, old);
+        return;
+    }
     HGDIOBJ old = SelectObject(dc, g.fontLogTitle);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, selected ? g.theme.onAccent : g.theme.muted);
@@ -921,6 +1031,44 @@ void DrawThemeSegment(HDC dc, const RECT& rc, const wchar_t* text,
     DrawTextW(dc, text, -1, &tr,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(dc, old);
+}
+
+void DrawHelpIcon(HDC dc, const RECT& rc, bool focus) {
+    Graphics graphics(dc);
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    SolidBrush card(GdiColor(g.theme.card));
+    graphics.FillRectangle(&card, rc.left, rc.top, rc.right - rc.left,
+                           rc.bottom - rc.top);
+    if (rc.right <= rc.left || rc.bottom <= rc.top) {
+        return;
+    }
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    const int side = w < h ? w : h;
+    const REAL d = static_cast<REAL>(side - Px(3));
+    const REAL x = rc.left + (w - d) / 2.0f;
+    const REAL y = rc.top + (h - d) / 2.0f;
+    const COLORREF color = focus ? g.theme.accent : g.theme.muted;
+    Pen pen(GdiColor(color), 1.4f);
+    graphics.DrawEllipse(&pen, x, y, d, d);
+    graphics.Flush();
+    HGDIOBJ old = SelectObject(dc, g.fontLogTitle);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT tr = rc;
+    DrawTextW(dc, L"?", 1, &tr,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+
+void DrawCardSeparator(HDC dc, const RECT& card, int y) {
+    HPEN pen = CreatePen(PS_SOLID, 1, g.theme.border);
+    HGDIOBJ old = SelectObject(dc, pen);
+    MoveToEx(dc, card.left + Px(10), y, nullptr);
+    LineTo(dc, card.right - Px(10), y);
+    SelectObject(dc, old);
+    DeleteObject(pen);
 }
 
 void DrawActionButton(HDC dc, const RECT& rc, const wchar_t* text, bool accent,
@@ -1023,18 +1171,16 @@ LayoutRects ComputeLayout(int width, int height) {
     const int cardW = width - 2 * margin;
     int y = margin;
 
-    layout.main = {margin, y, margin + cardW, y + Px(84)};
+    // Carte Masquage : activation + choix des icônes.
+    const int mainRowH = Px(74);
+    layout.main = {margin, y, margin + cardW, y + 2 * mainRowH};
     y = layout.main.bottom + gap;
-    layout.autoStart = {margin, y, margin + cardW, y + Px(72)};
-    y = layout.autoStart.bottom + gap;
-    layout.theme = {margin, y, margin + cardW, y + Px(62)};
-    y = layout.theme.bottom + gap;
-    layout.lang = {margin, y, margin + cardW, y + Px(62)};
-    y = layout.lang.bottom + gap;
-    layout.icons = {margin, y, margin + cardW, y + Px(62)};
-    y = layout.icons.bottom + gap;
-    layout.notify = {margin, y, margin + cardW, y + Px(62)};
-    y = layout.notify.bottom + gap;
+    // Carte Démarrage et alertes : démarrage Windows + notification d'échec.
+    layout.startup = {margin, y, margin + cardW, y + Px(128)};
+    y = layout.startup.bottom + gap;
+    // Carte Apparence : thème + langue.
+    layout.appearance = {margin, y, margin + cardW, y + Px(128)};
+    y = layout.appearance.bottom + gap;
     layout.status = {margin, y, margin + cardW, y + Px(100)};
     y = layout.status.bottom + gap;
     const int footerTop = height - margin - Px(22);
@@ -1047,31 +1193,37 @@ LayoutRects ComputeLayout(int width, int height) {
                           footerTop + Px(22)};
     layout.installButton = {layout.footer.right - Px(86), footerTop,
                             layout.footer.right, footerTop + Px(22)};
+    layout.installHelpButton = {layout.installButton.left - Px(8) - Px(22),
+                                footerTop, layout.installButton.left - Px(8),
+                                footerTop + Px(22)};
 
     const int buttonW = Px(48);
     const int buttonH = Px(32);
     layout.toggleButton = {
         layout.main.right - Px(10) - buttonW,
-        layout.main.top + (layout.main.bottom - layout.main.top - buttonH) / 2,
+        layout.main.top + (mainRowH - buttonH) / 2,
         layout.main.right - Px(10),
-        layout.main.top + (layout.main.bottom - layout.main.top - buttonH) / 2 +
-            buttonH};
+        layout.main.top + (mainRowH - buttonH) / 2 + buttonH};
+    const int optionRowH = Px(64);
     layout.autoButton = {
-        layout.autoStart.right - Px(10) - buttonW,
-        layout.autoStart.top +
-            (layout.autoStart.bottom - layout.autoStart.top - buttonH) / 2,
-        layout.autoStart.right - Px(10),
-        layout.autoStart.top +
-            (layout.autoStart.bottom - layout.autoStart.top - buttonH) / 2 +
+        layout.startup.right - Px(10) - buttonW,
+        layout.startup.top + (optionRowH - buttonH) / 2,
+        layout.startup.right - Px(10),
+        layout.startup.top + (optionRowH - buttonH) / 2 + buttonH};
+    layout.notifyButton = {
+        layout.startup.right - Px(10) - buttonW,
+        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2,
+        layout.startup.right - Px(10),
+        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2 +
             buttonH};
 
     const int segW = Px(56);
     const int segH = Px(28);
     const int segGap = Px(4);
     const int segTotal = 3 * segW + 2 * segGap;
-    const int segLeft = layout.theme.right - Px(10) - segTotal;
+    const int segLeft = layout.appearance.right - Px(10) - segTotal;
     const int segTop =
-        layout.theme.top + ((layout.theme.bottom - layout.theme.top) - segH) / 2;
+        layout.appearance.top + (optionRowH - segH) / 2;
     layout.themeAutoButton = {segLeft, segTop, segLeft + segW, segTop + segH};
     layout.themeLightButton = {segLeft + segW + segGap, segTop,
                                segLeft + 2 * segW + segGap, segTop + segH};
@@ -1082,9 +1234,9 @@ LayoutRects ComputeLayout(int width, int height) {
     const int langSegH = Px(28);
     const int langSegGap = Px(4);
     const int langSegTotal = 3 * langSegW + 2 * langSegGap;
-    const int langSegLeft = layout.lang.right - Px(10) - langSegTotal;
-    const int langSegTop =
-        layout.lang.top + ((layout.lang.bottom - layout.lang.top) - langSegH) / 2;
+    const int langSegLeft = layout.appearance.right - Px(10) - langSegTotal;
+    const int langSegTop = layout.appearance.top + optionRowH +
+                           (optionRowH - langSegH) / 2;
     layout.langAutoButton = {langSegLeft, langSegTop,
                              langSegLeft + langSegW, langSegTop + langSegH};
     layout.langFrButton = {langSegLeft + langSegW + langSegGap, langSegTop,
@@ -1093,13 +1245,15 @@ LayoutRects ComputeLayout(int width, int height) {
     layout.langEnButton = {langSegLeft + 2 * (langSegW + langSegGap), langSegTop,
                            langSegLeft + langSegTotal, langSegTop + langSegH};
 
-    const int iconSegW = Px(64);
+    // Boutons d'icônes système, avec pictogramme : largeur suffisante pour
+    // « Réseau »/« Network » + icône.
+    const int iconSegW = Px(88);
     const int iconSegH = Px(28);
     const int iconSegGap = Px(4);
     const int iconSegTotal = 3 * iconSegW + 2 * iconSegGap;
-    const int iconSegLeft = layout.icons.right - Px(10) - iconSegTotal;
-    const int iconSegTop =
-        layout.icons.top + ((layout.icons.bottom - layout.icons.top) - iconSegH) / 2;
+    const int iconSegLeft = layout.main.right - Px(10) - iconSegTotal;
+    const int iconRowTop = layout.main.top + mainRowH;
+    const int iconSegTop = iconRowTop + (mainRowH - iconSegH) / 2;
     layout.iconVolumeButton = {iconSegLeft, iconSegTop,
                                iconSegLeft + iconSegW, iconSegTop + iconSegH};
     layout.iconNetworkButton = {iconSegLeft + iconSegW + iconSegGap, iconSegTop,
@@ -1108,15 +1262,6 @@ LayoutRects ComputeLayout(int width, int height) {
     layout.iconBatteryButton = {iconSegLeft + 2 * (iconSegW + iconSegGap),
                                 iconSegTop, iconSegLeft + iconSegTotal,
                                 iconSegTop + iconSegH};
-
-    layout.notifyButton = {
-        layout.notify.right - Px(10) - buttonW,
-        layout.notify.top +
-            (layout.notify.bottom - layout.notify.top - buttonH) / 2,
-        layout.notify.right - Px(10),
-        layout.notify.top +
-            (layout.notify.bottom - layout.notify.top - buttonH) / 2 +
-            buttonH};
 
     layout.logClearButton = {layout.logs.right - Px(10) - Px(26),
                              layout.logs.top + Px(7), layout.logs.right - Px(10),
@@ -1167,14 +1312,14 @@ void PaintWindow(HWND hwnd) {
         SolidBrush background(GdiColor(g.theme.bg));
         graphics.FillRectangle(&background, 0, 0, width, height);
         DrawCard(graphics, layout.main);
-        DrawCard(graphics, layout.autoStart);
-        DrawCard(graphics, layout.theme);
-        DrawCard(graphics, layout.lang);
-        DrawCard(graphics, layout.icons);
-        DrawCard(graphics, layout.notify);
+        DrawCard(graphics, layout.startup);
+        DrawCard(graphics, layout.appearance);
         DrawCard(graphics, layout.status);
         DrawCard(graphics, layout.logs);
     }
+    DrawCardSeparator(mem, layout.main, layout.main.top + Px(74));
+    DrawCardSeparator(mem, layout.startup, layout.startup.top + Px(64));
+    DrawCardSeparator(mem, layout.appearance, layout.appearance.top + Px(64));
 
     const UINT leftEllipsis =
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
@@ -1201,21 +1346,48 @@ void PaintWindow(HWND hwnd) {
          layout.main.top + Px(62)};
     DrawLabel(mem, subtitle, r, g.fontSmall, subtitleColor, leftEllipsis);
 
+    // Seconde ligne de la carte Masquage : choix des icônes système.
+    const int iconsTop = layout.main.top + Px(74);
+    const int iconsTextRight = layout.iconVolumeButton.left - Px(8);
+    r = {contentLeft, iconsTop + Px(14), iconsTextRight, iconsTop + Px(40)};
+    DrawLabel(mem, T(L"Icônes à masquer", L"Icons to hide"), r,
+              g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, iconsTop + Px(40), iconsTextRight, iconsTop + Px(62)};
+    DrawLabel(mem, IconNames(g.hideIcons), r, g.fontSmall, g.theme.muted,
+              leftEllipsis);
+
+    // Carte Démarrage et alertes : deux lignes.
+    const int optionRowH = Px(64);
+    const int startupTop1 = layout.startup.top;
     const int autoTextRight = layout.autoButton.left - Px(8);
-    r = {contentLeft, layout.autoStart.top + Px(12), autoTextRight,
-         layout.autoStart.top + Px(36)};
+    r = {contentLeft, startupTop1 + Px(10), autoTextRight,
+         startupTop1 + Px(34)};
     DrawLabel(mem, T(L"Démarrer avec Windows", L"Start with Windows"), r,
               g.fontCardTitle, g.theme.text, leftEllipsis);
-    r = {contentLeft, layout.autoStart.top + Px(36), autoTextRight,
-         layout.autoStart.top + Px(58)};
+    r = {contentLeft, startupTop1 + Px(34), autoTextRight,
+         startupTop1 + Px(54)};
     DrawLabel(mem,
               T(L"Lance l'agent à l'ouverture de session.",
                 L"Starts the agent at sign-in."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
+    const int startupTop2 = layout.startup.top + optionRowH;
+    const int notifyTextRight = layout.notifyButton.left - Px(8);
+    r = {contentLeft, startupTop2 + Px(10), notifyTextRight,
+         startupTop2 + Px(34)};
+    DrawLabel(mem, T(L"Notification d'échec", L"Failure notification"), r,
+              g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, startupTop2 + Px(34), notifyTextRight,
+         startupTop2 + Px(54)};
+    DrawLabel(mem, T(L"Avertit si le masquage échoue.",
+                     L"Alerts if masking fails."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
+
+    // Carte Apparence : thème puis langue.
+    const int appearanceTop1 = layout.appearance.top;
     const int themeTextRight = layout.themeAutoButton.left - Px(8);
-    r = {contentLeft, layout.theme.top + Px(10), themeTextRight,
-         layout.theme.top + Px(34)};
+    r = {contentLeft, appearanceTop1 + Px(10), themeTextRight,
+         appearanceTop1 + Px(34)};
     DrawLabel(mem, T(L"Thème", L"Theme"), r, g.fontCardTitle, g.theme.text,
               leftEllipsis);
     const wchar_t* themeSubtitle =
@@ -1223,13 +1395,14 @@ void PaintWindow(HWND hwnd) {
         : g.themeMode == 2 ? T(L"Sombre (choix manuel)", L"Dark (manual)")
                            : T(L"Suit le réglage Windows",
                                L"Follows Windows setting");
-    r = {contentLeft, layout.theme.top + Px(34), themeTextRight,
-         layout.theme.top + Px(54)};
+    r = {contentLeft, appearanceTop1 + Px(34), themeTextRight,
+         appearanceTop1 + Px(54)};
     DrawLabel(mem, themeSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
 
+    const int appearanceTop2 = layout.appearance.top + optionRowH;
     const int langTextRight = layout.langAutoButton.left - Px(8);
-    r = {contentLeft, layout.lang.top + Px(10), langTextRight,
-         layout.lang.top + Px(34)};
+    r = {contentLeft, appearanceTop2 + Px(10), langTextRight,
+         appearanceTop2 + Px(34)};
     DrawLabel(mem, T(L"Langue", L"Language"), r, g.fontCardTitle, g.theme.text,
               leftEllipsis);
     const wchar_t* langSubtitle =
@@ -1237,30 +1410,9 @@ void PaintWindow(HWND hwnd) {
         : g.langMode == 2 ? T(L"Anglais (choix manuel)", L"English (manual)")
                           : T(L"Suit le réglage Windows",
                               L"Follows Windows setting");
-    r = {contentLeft, layout.lang.top + Px(34), langTextRight,
-         layout.lang.top + Px(54)};
+    r = {contentLeft, appearanceTop2 + Px(34), langTextRight,
+         appearanceTop2 + Px(54)};
     DrawLabel(mem, langSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
-
-    const int iconsTextRight = layout.iconVolumeButton.left - Px(8);
-    r = {contentLeft, layout.icons.top + Px(10), iconsTextRight,
-         layout.icons.top + Px(34)};
-    DrawLabel(mem, T(L"Icônes système", L"System icons"), r, g.fontCardTitle,
-              g.theme.text, leftEllipsis);
-    r = {contentLeft, layout.icons.top + Px(34), iconsTextRight,
-         layout.icons.top + Px(54)};
-    DrawLabel(mem, IconNames(g.hideIcons), r, g.fontSmall, g.theme.muted,
-              leftEllipsis);
-
-    const int notifyTextRight = layout.notifyButton.left - Px(8);
-    r = {contentLeft, layout.notify.top + Px(10), notifyTextRight,
-         layout.notify.top + Px(34)};
-    DrawLabel(mem, T(L"Notification d'échec", L"Failure notification"), r,
-              g.fontCardTitle, g.theme.text, leftEllipsis);
-    r = {contentLeft, layout.notify.top + Px(34), notifyTextRight,
-         layout.notify.top + Px(54)};
-    DrawLabel(mem, T(L"Avertit si le masquage échoue.",
-                     L"Alerts if masking fails."),
-              r, g.fontSmall, g.theme.muted, leftEllipsis);
 
     // Carte État : grille de 3 colonnes x 2 lignes.
     const int sx = layout.status.left + Px(12);
@@ -1329,9 +1481,7 @@ void PaintWindow(HWND hwnd) {
 
     // Numéro de version centré en pied de fenêtre.
     {
-        RECT versionRect = {layout.aboutButton.right + Px(4), layout.footer.top,
-                            layout.installButton.left - Px(4),
-                            layout.footer.bottom};
+        RECT versionRect = layout.footer;
         DrawLabel(mem, L"v" SIH_VERSION_WSTRING, versionRect, g.fontSmall,
                   g.theme.muted,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -1461,6 +1611,8 @@ void Refresh() {
     SetButtonText(g.install,
                   IsInstalled() ? T(L"Désinstaller", L"Uninstall")
                                 : T(L"Installer", L"Install"));
+    SetButtonText(g.installHelp,
+                  T(L"Aide sur l'installation", L"Install help"));
     SetButtonText(g.logClear,
                   T(L"Vider les journaux", L"Clear logs"));
 
@@ -1507,7 +1659,7 @@ void InvalidateAllButtons() {
     for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
                         g.themeDark, g.langAuto, g.langFr, g.langEn,
                         g.iconVolume, g.iconNetwork, g.iconBattery, g.notify,
-                        g.about, g.install, g.logClear}) {
+                        g.about, g.install, g.installHelp, g.logClear}) {
         if (button) {
             InvalidateRect(button, nullptr, TRUE);
         }
@@ -1541,6 +1693,7 @@ void RefreshLanguage() {
         return;
     }
     SetWindowTextW(g.window, WindowTitle().c_str());
+    UpdateInstallTooltip();
     // Le texte « aucun journal » et les noms des contrôles changent de langue.
     g.agentStamp.valid = false;
     g.payloadStamp.valid = false;
@@ -1616,7 +1769,8 @@ void Layout(int width, int height) {
     if (!g.logAgent || !g.logPayload || !g.toggle || !g.autostart ||
         !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
         !g.langFr || !g.langEn || !g.iconVolume || !g.iconNetwork ||
-        !g.iconBattery || !g.notify || !g.about || !g.install || !g.logClear) {
+        !g.iconBattery || !g.notify || !g.about || !g.install ||
+        !g.installHelp || !g.logClear) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
@@ -1624,8 +1778,8 @@ void Layout(int width, int height) {
                              g.themeLight,  g.themeDark,    g.langAuto,
                              g.langFr,      g.langEn,       g.iconVolume,
                              g.iconNetwork, g.iconBattery,  g.notify,
-                             g.about,       g.install,      g.logClear,
-                             g.logAgent,    g.logPayload};
+                             g.about,       g.install,      g.installHelp,
+                             g.logClear,    g.logAgent,     g.logPayload};
     const RECT rects[] = {layout.toggleButton,     layout.autoButton,
                           layout.themeAutoButton,  layout.themeLightButton,
                           layout.themeDarkButton,  layout.langAutoButton,
@@ -1633,8 +1787,8 @@ void Layout(int width, int height) {
                           layout.iconVolumeButton, layout.iconNetworkButton,
                           layout.iconBatteryButton, layout.notifyButton,
                           layout.aboutButton,      layout.installButton,
-                          layout.logClearButton,   layout.logAgent,
-                          layout.logPayload};
+                          layout.installHelpButton, layout.logClearButton,
+                          layout.logAgent,        layout.logPayload};
     const int controlCount = static_cast<int>(sizeof(controls) / sizeof(controls[0]));
     HDWP hdwp = BeginDeferWindowPos(controlCount);
     for (int i = 0; i < controlCount; ++i) {
@@ -2030,6 +2184,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdInstall)), inst,
             nullptr);
+        g.installHelp = CreateWindowExW(
+            0, L"BUTTON", T(L"Aide sur l'installation", L"Install help"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdInstallHelp)), inst,
+            nullptr);
         g.logClear = CreateWindowExW(
             0, L"BUTTON", T(L"Vider les journaux", L"Clear logs"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2038,7 +2197,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
                             g.themeDark, g.langAuto, g.langFr, g.langEn,
                             g.iconVolume, g.iconNetwork, g.iconBattery,
-                            g.notify, g.about, g.install, g.logClear}) {
+                            g.notify, g.about, g.install, g.installHelp,
+                            g.logClear}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
         const wchar_t* logClass = g.richEdit ? L"RICHEDIT50W" : L"EDIT";
@@ -2062,6 +2222,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SendMessageW(g.logPayload, EM_EXLIMITTEXT, 0, 4 * 1024 * 1024);
         }
         ApplyLogFonts();
+        InitInstallTooltip();
 
         ApplyDarkLogScrollBars(g.logAgent);
         ApplyDarkLogScrollBars(g.logPayload);
@@ -2198,7 +2359,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 : item->CtlID == kIdIconNetwork ? T(L"Réseau", L"Network")
                                                 : T(L"Batterie", L"Battery");
             DrawThemeSegment(item->hDC, item->rcItem, label,
-                             (g.hideIcons & bit) != 0, focus);
+                             (g.hideIcons & bit) != 0, focus, bit);
             return TRUE;
         }
         if (item->CtlID == kIdNotify) {
@@ -2216,6 +2377,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                               : T(L"Installer", L"Install");
             DrawActionButton(item->hDC, item->rcItem, label, false, focus,
                              disabled);
+            return TRUE;
+        }
+        if (item->CtlID == kIdInstallHelp) {
+            DrawHelpIcon(item->hDC, item->rcItem, focus);
             return TRUE;
         }
         if (item->CtlID == kIdLogClear) {
@@ -2386,6 +2551,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             CloseHandle(g.child);
             g.child = nullptr;
         }
+        if (g.tooltip) {
+            DestroyWindow(g.tooltip);
+            g.tooltip = nullptr;
+        }
         if (g.cardBrush) {
             DeleteObject(g.cardBrush);
             g.cardBrush = nullptr;
@@ -2414,6 +2583,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
         SetProcessDPIAware();
     }
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&icc);
 
     // Valeurs mémorisées : position en pixels physiques, taille en unités 96 DPI.
     DWORD rawX = 0, rawY = 0, rawW = 0, rawH = 0, type = 0;

@@ -22,18 +22,21 @@ XAML de la barre des tâches.
 - CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
   `install`/`uninstall`, `version`), agent résident et démarrage automatique à
   l'ouverture de session.
-- Interface graphique : interrupteurs Activer / Démarrer avec Windows /
-  Notification d'échec, choix des icônes Volume / Réseau / Batterie en
-  segments, état détaillé, journaux Agent et Payload colorés (les erreurs et
+- Interface graphique réorganisée en cartes : **Masquage** (activation +
+  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons),
+  **Démarrage et alertes** (démarrage avec Windows + notification d'échec),
+  **Apparence** (thème + langue), **État** et **Journaux** ; interrupteurs,
+  état détaillé, journaux Agent et Payload colorés (les erreurs et
   avertissements sont mis en évidence), **noms de fichiers de journaux
   cliquables** (ouvre l'explorateur sur le fichier) et **poubelle avec
   confirmation** pour vider les journaux, panneau **« À propos »**, bouton
-  **Installer / Désinstaller** dans `%LOCALAPPDATA%\Programs\SoundIconHider`,
-  numéro de version centré en pied de fenêtre, thème clair/sombre `Auto` ou
-  manuel (avec palette système en mode Contraste élevé) reprenant la couleur
-  d'accentuation Windows, **langue française ou anglaise** (`Auto` suit
-  Windows, choix manuel `FR`/`EN`), adaptation aux écrans de DPI différents,
-  mémorisation de la position et de la taille de la fenêtre.
+  **Installer / Désinstaller** dans `%LOCALAPPDATA%\Programs\SoundIconHider`
+  avec un **« ? » d'aide** (infobulle expliquant l'installation), numéro de
+  version centré en pied de fenêtre, thème clair/sombre `Auto` ou manuel (avec
+  palette système en mode Contraste élevé) reprenant la couleur d'accentuation
+  Windows, **langue française ou anglaise** (`Auto` suit Windows, choix manuel
+  `FR`/`EN`), adaptation aux écrans de DPI différents, mémorisation de la
+  position et de la taille de la fenêtre.
 - Détection automatique de `SystemTray.dll` par signature (plus de RVA ni de
   `TimeDateStamp` figés) et notification système en cas d'échec du masquage
   (désactivable, `Notify`).
@@ -91,7 +94,7 @@ GUI/CLI :
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
 | Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\SoundIconHider`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.1.0` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.1.1` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
 | État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, thème, langue, version |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
@@ -289,7 +292,7 @@ Limites connues :
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.1.0)
+src\common\Version.h                  version partagée (1.1.1)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
