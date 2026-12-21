@@ -1,5 +1,7 @@
 # SoundIconHider
 
+**Français** | [English](README.en.md)
+
 Masque l'icône **Volume** de la zone de notification (barre d'état système) de
 Windows 11, sans désinstaller ni modifier les autres applications.
 
@@ -221,6 +223,8 @@ tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 CHANGELOG.md                           historique des versions et erreurs/problèmes
+README.md                              README français (ce fichier)
+README.en.md                           README anglais
 ```
 
 ## Remerciements

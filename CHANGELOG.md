@@ -37,6 +37,22 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Documentation bilingue
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — README disponible uniquement en français** : ajout de
+  `README.en.md` (traduction anglaise complète : fonctionnalités, commandes,
+  tableau de parité GUI/CLI, compilation, compatibilité, limites, fichiers,
+  remerciements, licence) et sélecteur de langue `Français | English` en tête
+  des deux fichiers.
+- ⚠️ **Limite** : le `CHANGELOG.md` reste en français uniquement.
+
+### Tests
+
+- Relecture croisée du README français et du README anglais (mêmes commandes,
+  options, clés de registre et constantes de compatibilité).
+
 ## 2026-12-21 — Multilingue français / anglais
 
 ### ⚠️ Erreurs et problèmes
