@@ -2,8 +2,9 @@
 
 **Français** | [English](README.en.md)
 
-Masque l'icône **Volume** de la zone de notification (barre d'état système) de
-Windows 11, sans désinstaller ni modifier les autres applications.
+Masque les icônes système **Volume**, **Réseau** et **Batterie** (au choix) de
+la zone de notification (barre d'état système) de Windows 11, sans désinstaller
+ni modifier les autres applications.
 
 Windows 11 24H2+ ne propose plus de case native pour masquer les icônes
 système (Volume / Réseau / Batterie) : Paramètres → Personnalisation → Barre
@@ -13,19 +14,29 @@ XAML de la barre des tâches.
 
 ## Fonctionnalités
 
-- Masquage et restauration immédiats de l'icône Volume de la zone de
-  notification.
+- Masquage et restauration immédiats des icônes système choisies (Volume,
+  Réseau, Batterie ; Volume par défaut) ; les icônes non choisies ne sont pas
+  touchées, même si Windows les masque déjà.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
-- CLI (`on`, `off`, `status`), agent résident et démarrage automatique à
+- CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
+  `install`/`uninstall`, `version`), agent résident et démarrage automatique à
   l'ouverture de session.
-- Interface graphique : interrupteurs Activer / Démarrer avec Windows, état
-  détaillé, journaux Agent et Payload colorés (les erreurs et avertissements
-  sont mis en évidence), thème clair/sombre `Auto` ou manuel (avec palette
-  système en mode Contraste élevé) reprenant la couleur d'accentuation
-  Windows, **langue française ou anglaise** (`Auto` suit Windows, choix
-  manuel `FR`/`EN`), adaptation aux écrans de DPI différents, mémorisation de
-  la position et de la taille de la fenêtre.
+- Interface graphique : interrupteurs Activer / Démarrer avec Windows /
+  Notification d'échec, choix des icônes Volume / Réseau / Batterie en
+  segments, état détaillé, journaux Agent et Payload colorés (les erreurs et
+  avertissements sont mis en évidence), **noms de fichiers de journaux
+  cliquables** (ouvre l'explorateur sur le fichier) et **poubelle avec
+  confirmation** pour vider les journaux, panneau **« À propos »**, bouton
+  **Installer / Désinstaller** dans `%LOCALAPPDATA%\Programs\SoundIconHider`,
+  numéro de version centré en pied de fenêtre, thème clair/sombre `Auto` ou
+  manuel (avec palette système en mode Contraste élevé) reprenant la couleur
+  d'accentuation Windows, **langue française ou anglaise** (`Auto` suit
+  Windows, choix manuel `FR`/`EN`), adaptation aux écrans de DPI différents,
+  mémorisation de la position et de la taille de la fenêtre.
+- Détection automatique de `SystemTray.dll` par signature (plus de RVA ni de
+  `TimeDateStamp` figés) et notification système en cas d'échec du masquage
+  (désactivable, `Notify`).
 - Multilingue français / anglais sur toute l'application : interface, CLI,
   messages de l'agent et du payload ; les journaux déjà écrits conservent
   leur langue d'origine.
@@ -36,20 +47,31 @@ XAML de la barre des tâches.
 cd bin
 
 .\SoundIconHiderGui.exe              # interface graphique
-.\SoundIconHider.exe on              # masque l'icône + démarre l'agent + démarrage auto
-.\SoundIconHider.exe off             # restaure l'icône + retire le démarrage auto
+.\SoundIconHider.exe on              # masque les icônes choisies + démarre l'agent + démarrage auto
+.\SoundIconHider.exe off             # restaure les icônes + retire le démarrage auto
 .\SoundIconHider.exe status          # état complet
 .\SoundIconHider.exe on --log        # idem "on" en activant les journaux de diagnostic
+.\SoundIconHider.exe icons           # affiche les icônes choisies
+.\SoundIconHider.exe icons volume    # Volume seul (défaut)
+.\SoundIconHider.exe icons volume,network,battery   # combinaison (ou all / none)
 .\SoundIconHider.exe autostart on    # active le démarrage de l'agent avec Windows
 .\SoundIconHider.exe autostart off   # retire le démarrage avec Windows
 .\SoundIconHider.exe log on          # active les journaux de diagnostic (à chaud)
 .\SoundIconHider.exe log off         # désactive les journaux de diagnostic (à chaud)
+.\SoundIconHider.exe log path        # dossier des journaux
+.\SoundIconHider.exe log open        # ouvre le dossier des journaux dans l'explorateur
+.\SoundIconHider.exe log clear --yes # vide agent.log / payload.log et leurs .old
+.\SoundIconHider.exe notify on       # active la notification d'échec (défaut)
+.\SoundIconHider.exe notify off      # désactive la notification d'échec
 .\SoundIconHider.exe theme auto      # thème de l'interface : suit Windows
 .\SoundIconHider.exe theme light     # thème clair (alias : clair)
 .\SoundIconHider.exe theme dark      # thème sombre (alias : sombre)
 .\SoundIconHider.exe lang auto       # langue : suit Windows
 .\SoundIconHider.exe lang fr         # français (alias : francais, french)
 .\SoundIconHider.exe lang en         # anglais (alias : english, anglais)
+.\SoundIconHider.exe about           # informations, licence, dépôt, remerciements
+.\SoundIconHider.exe install         # copie dans %LOCALAPPDATA%\Programs\SoundIconHider + clé Run
+.\SoundIconHider.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés
 .\SoundIconHider.exe version         # version (alias : --version, -v)
 ```
 
@@ -59,22 +81,38 @@ GUI/CLI :
 
 | Option | Commande | Effet |
 |---|---|---|
-| Masquer / restaurer l'icône Volume | `on` / `off` | Active/désactive le masquage, l'agent et (pour `on`/`off`) le démarrage auto |
+| Masquer / restaurer les icônes | `on` / `off` | Active/désactive le masquage, l'agent et (pour `on`/`off`) le démarrage auto |
+| Icônes système à masquer | `icons [all\|none\|volume,network,battery]` | Écrit `HideIcons` (bits 1=Volume, 2=Réseau, 4=Batterie ; défaut 1) ; appliqué à chaud |
 | Démarrer avec Windows | `autostart on\|off` | Ajoute/retire uniquement la valeur Run, sans couper l'agent en cours |
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
+| Dossier / vidage des journaux | `log path\|open\|clear [--yes]` | Affiche le dossier, l'ouvre, ou supprime `agent.log`, `payload.log` et les `.old` (confirmation `--yes` obligatoire) |
+| Notification d'échec | `notify on\|off` | Écrit `Notify` (défaut 1) ; bulle système si le masquage échoue après les tentatives de l'agent |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.0.0` ; version aussi affichée dans la barre de titre, l'en-tête Journaux et `status` |
-| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème, langue, version |
+| À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
+| Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\SoundIconHider`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
+| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.1.0` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, thème, langue, version |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
   `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
   (lance `SoundIconHiderAgent.exe` à l'ouverture de session) et injecte le
   payload dans `explorer.exe`. Il ne modifie pas le réglage des journaux,
-  sauf avec `--log` qui l'active (`Log=1`).
-- `off` remet `Enabled=0` : le payload restaure immédiatement l'icône, l'agent
-  s'arrête et la clé Run est supprimée. Le payload reste chargé dans explorer
-  jusqu'à sa prochaine fermeture, sans effet.
+  sauf avec `--log` qui l'active (`Log=1`), ni le choix des icônes.
+- `off` remet `Enabled=0` : le payload restaure immédiatement les icônes qu'il
+  a masquées, l'agent s'arrête et la clé Run est supprimée. Le payload reste
+  chargé dans explorer jusqu'à sa prochaine fermeture, sans effet.
+- `install` copie `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
+  `SoundIconHiderGui.exe` et `SoundIconHiderPayload.dll` dans
+  `%LOCALAPPDATA%\Programs\SoundIconHider` (aucune élévation), crée le
+  raccourci `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SoundIconHider.lnk`
+  vers l'interface installée et fait pointer la clé Run vers l'agent installé,
+  sans lancer ni fermer l'application en cours ; `uninstall` désactive le
+  masquage, retire le démarrage auto et le raccourci. Si un fichier installé
+  est en cours d'utilisation (par exemple l'interface lancée depuis le dossier
+  installé), la commande signale une désinstallation incomplète et demande de
+  fermer l'application puis de supprimer le dossier. Les réglages du registre
+  et les journaux sont conservés.
 - L'interface graphique n'active pas les journaux à l'ouverture : elle
   conserve le réglage `Log` existant (utiliser `log on|off` pour le changer),
   et appelle `SoundIconHider.exe on --log` / `off` (une activation via
@@ -83,8 +121,8 @@ GUI/CLI :
   son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
   prochaine ouverture de session tant que l'agent n'est pas relancé. Un
-  changement fait en CLI (`autostart`, `theme`) est répercuté à chaud dans
-  l'interface ouverte.
+  changement fait en CLI (`autostart`, `icons`, `notify`, `theme`, `lang`) est
+  répercuté à chaud dans l'interface ouverte.
 
 ### Journaux de diagnostic
 
@@ -93,12 +131,17 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 
 - `%LOCALAPPDATA%\SoundIconHider\agent.log`
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
-- `HKCU\Software\SoundIconHider` : `Enabled`, `Log`, `HookPid`, `HookEarly`,
-  `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
-  `GuiWidth`, `GuiHeight`, `GuiTheme`, `Lang`.
+- `HKCU\Software\SoundIconHider` : `Enabled`, `HideIcons`, `Notify`, `Log`,
+  `HookPid`, `HookEarly`, `AppliedPid`, `Kick`, `LastInjectStep`,
+  `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`, `GuiTheme`,
+  `Lang`.
 
 Les journaux sont limités à ~2 Mio (rotation de l'ancien fichier en `.old`) et
-l'interface n'en lit que la fin (dernières 250 lignes).
+l'interface n'en lit que la fin (dernières 250 lignes). Dans l'interface, les
+titres soulignés `Agent (agent.log)` et `Payload (payload.log)` sont cliquables
+(ouvre l'explorateur en sélectionnant le fichier) ; la corbeille en haut de la
+carte Journaux vide les journaux applicatifs après confirmation (mêmes fichiers
+que `log clear --yes`).
 
 ## Fonctionnement
 
@@ -106,30 +149,40 @@ l'interface n'en lit que la fin (dernières 250 lignes).
    processus `explorer.exe` qui possède `Shell_TrayWnd` et y injecte
    `SoundIconHiderPayload.dll` (`OpenProcess` + `CreateRemoteThread` +
    `LoadLibraryW`, même utilisateur).
-2. Le payload installe un hook `MinHook` sur le constructeur
-   `winrt::SystemTray::implementation::IconView::IconView(void)` de
-   `SystemTray.dll` (adresse fixe dans la version ciblée). À chaque `Loaded`
-   d'un `IconView` de la barre, il lit le glyphe du `TextBlock`
-   (`InnerTextBlock`) : s'il s'agit d'un glyphe Volume (U+E74F, U+E992–E995,
-   U+EA85, U+EBC5) et que le réglage est actif, il masque le contenu et
-   recalcule la mise en page du panneau `ControlCenterButton` (WrapGrid ou
-   StackPanel), pour que Réseau/Batterie se replacent sans trou.
+2. Le payload détecte automatiquement le constructeur
+   `winrt::SystemTray::implementation::IconView::IconView(void)` dans
+   `SystemTray.dll` en recherchant sa signature de 30 octets dans les sections
+   exécutables (aucune adresse ni date de compilation figée). Il installe un
+   hook `MinHook` dessus. À chaque `Loaded` d'un `IconView` de la barre, il
+   identifie le type d'icône : `SystemTray.BatteryIconContent` pour la
+   Batterie, sinon le glyphe du `TextBlock` (`InnerTextBlock`) pour Volume,
+   Réseau ou Batterie (listes de glyphes du mod Windhawk). Si l'icône est
+   choisie et que le réglage est actif, il masque son contenu (`Collapsed`,
+   `IsEnabled=false`) et recalcule la mise en page du panneau
+   `ControlCenterButton` (WrapGrid ou StackPanel). Le payload mémorise pour
+   chaque icône s'il l'a masquée lui-même (`hiddenByUs`) afin de ne restaurer
+   que celles qu'il a modifiées et de ne pas afficher une icône déjà masquée
+   par Windows.
 3. `SystemTray.dll` se charge ~2 s après le lancement d'explorer. Si le
    payload est injecté après le chargement de `SystemTray.dll`, les icônes
    déjà créées échappent au hook : le payload le signale (`HookEarly=0`) et
-   l'agent redémarre alors explorer une fois pour injecter à temps
+   l'agent redémarre alors explorer jusqu'à deux fois pour injecter à temps
    (`HookEarly=1`), uniquement si explorer vient d'être lancé (moins de
-   2 minutes) ; sinon il journalise un avertissement et demande de relancer
-   explorer manuellement pour ne pas fermer les fenêtres en cours. C'est le
-   cas typique au démarrage de session : l'icône est masquée ~4–5 s après
-   l'ouverture de session, avec un bref redémarrage d'explorer.
+   2 minutes) ; sinon il journalise un avertissement, affiche une notification
+   d'échec (si `Notify=1`) et demande de relancer explorer manuellement pour ne
+   pas fermer les fenêtres en cours. C'est le cas typique au démarrage de
+   session : les icônes sont masquées ~4–5 s après l'ouverture de session, avec
+   un bref redémarrage d'explorer.
 4. L'agent réinjecte automatiquement dans tout nouvel explorer (redémarrage
-   manuel de la barre des tâches, etc.) et vérifie via `AppliedPid` que
-   l'icône est réellement prise en charge.
+   manuel de la barre des tâches, etc.) et vérifie via `AppliedPid` que le
+   réglage est réellement pris en charge ; après deux redémarrages sans effet
+   ou un redémarrage refusé (explorer trop ancien), il abandonne et émet la
+   notification d'échec (bulle système `Shell_NotifyIcon`, sans élévation).
 
-Le masquage ne touche que l'icône de la zone de notification. Le curseur de
-volume du panneau Centre de contrôle (flyout Quick Settings) et les icônes
-d'applications tierces (par exemple EarTrumpet) ne sont pas modifiés.
+Le masquage ne touche que les icônes système sélectionnées de la zone de
+notification. Le curseur de volume du panneau Centre de contrôle (flyout Quick
+Settings) et les icônes d'applications tierces (par exemple EarTrumpet) ne sont
+pas modifiés.
 
 ## Compilation
 
@@ -165,30 +218,30 @@ Stop-Process -Name explorer -Force   # ou fermer la session
 
 ## Compatibilité
 
-Constantes ciblées (vérifiées dans `src\payload\SoundIconHiderPayload.cpp`) :
+`SystemTray.dll` ciblée (vérifiée dans `src\payload\SoundIconHiderPayload.cpp`) :
 
 | Élément | Valeur |
 |---|---|
-| `SystemTray.dll` | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray.dll`, version 2610.23000.0 (Windows 11 26H2, build 26300.10253) |
-| `TimeDateStamp` PE | `0x6ADBF8AA` |
-| `SizeOfImage` | `0x204000` |
-| RVA constructeur `IconView::IconView(void)` | `0x3AE28` |
-| Prologue attendu | `48 89 5C 24 10 48 89 74 24 18 55 57 41 54` |
+| Module | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray.dll`, version 2610.23000.0 (Windows 11 26H2, build 26300.10253) |
+| Détection | signature de 30 octets du constructeur `IconView::IconView(void)` recherchée dans les sections exécutables ; doit être **unique** |
+| Signature | `48 89 5C 24 10 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D 6C 24 C9 48 81 EC 90 00 00 00` |
+| RVA observée sur ce build | `0x3AE28` (journalisée à l'installation du hook, non codée en dur) |
 
-Si `SystemTray.dll` ne correspond pas exactement (mise à jour Windows,
-autre build), le hook **refuse de s'installer** (aucun crash) et l'icône
-n'est pas masquée. Pour mettre à jour :
+Si `SystemTray.dll` ne contient pas exactement une occurrence de la signature
+(mise à jour Windows, autre build), le hook **refuse de s'installer** (aucun
+crash), journalise le nombre d'occurrences, le `TimeDateStamp` et la taille du
+module, et les icônes ne sont pas masquées. Pour mettre à jour :
 
 1. Récupérer les symboles publics de `SystemTray.dll` depuis le serveur de
    symboles Microsoft (le PDB contient le symbole privé
    `winrt::SystemTray::implementation::IconView::IconView(void)` ; identifiant
    PDB/âge dans le répertoire de débogage PE, par ex. avec `dumpbin /headers`).
 2. Résoudre l'adresse du symbole (DbgHelp `SymLoadModuleExW` +
-   `SymEnumSymbolsW`), en déduire la RVA, puis récupérer le
-   `TimeDateStamp`, `SizeOfImage` et les 14 octets du prologue via
-   `dumpbin /headers` et `dumpbin /disasm /range:...`.
-3. Mettre à jour `kExpectedTimeDateStamp`, `kExpectedSizeOfImage`,
-   `kIconViewCtorRva` et `kExpectedPrologue` dans le payload, recompiler.
+   `SymEnumSymbolsW`), en déduire la RVA, puis extraire les premiers octets du
+   constructeur (prologue + cadre de pile) avec
+   `dumpbin /disasm /range:...`.
+3. Mettre à jour `kCtorSignature` dans le payload (en vérifiant qu'elle reste
+   unique dans `.text`), recompiler.
 
 Limites connues :
 
@@ -202,6 +255,20 @@ Limites connues :
   `SystemTray.dll` (sous loader lock) : les écritures registre/journal sont
   différées hors de ce verrou, mais l'installation MinHook elle-même garde un
   risque résiduel très rare de blocage au démarrage d'explorer.
+- La détection automatique repose sur la signature exacte du constructeur
+  d'une version donnée de `SystemTray.dll` : une mise à jour Windows change
+  généralement le binaire et nécessite la mise à jour de `kCtorSignature`.
+- L'identification Réseau/Batterie repose sur les glyphes Segoe Fluent listés
+  par le mod Windhawk ; un glyphe inconnu d'une icône déjà masquée par le
+  payload reste masqué tant que `Enabled=1` et est restauré à `off`.
+- La notification d'échec utilise une bulle système (`Shell_NotifyIcon`) :
+  son affichage dépend des réglages Windows (notifications, mode Ne pas
+  déranger) ; le chemin d'échec et son journal ont été vérifiés, l'affichage
+  visuel de la bulle n'a pas été contrôlé avec Ne pas déranger actif.
+- Les journaux peuvent être supprimés depuis l'interface ou par
+  `log clear --yes` pendant que l'agent/le payload tournent (rotation et
+  nouvelles écritures recréent le fichier) ; un fichier momentanément
+  verrouillé provoque un message d'erreur.
 - La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
   Automation (nom accessible localisé du bouton système — FR/EN/DE/ES/IT/PT/
   PL/RU/JA/KO, surchargeable avec `-NamePattern` ; code 3 « langue non prise en
@@ -209,9 +276,10 @@ Limites connues :
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
-- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (sauvegarde et
-  restaure `Log`, `GuiTheme`, `Lang` et la clé Run ; ne touche pas à
-  `Enabled`) ; auto-tests du classement des journaux et de la lecture de queue :
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (45 vérifications ;
+  sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify` et
+  la clé Run ; ne touche ni à `Enabled` ni aux journaux) ; auto-tests du
+  classement des journaux et de la lecture de queue :
   `build\test_log_classifier.exe` et `build\test_log_io.exe` ; exécutés aussi
   par GitHub Actions (`.github\workflows\build.yml`).
 
@@ -221,7 +289,7 @@ Limites connues :
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.0.0)
+src\common\Version.h                  version partagée (1.1.0)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
@@ -248,9 +316,9 @@ Ce projet s'appuie sur des travaux et projets tiers :
 
 - **m417z** pour le mod Windhawk **« Taskbar tray system icon tweaks »**
   (dépôt [ramensoftware/windhawk-mods](https://github.com/ramensoftware/windhawk-mods),
-  GPL-3.0) : liste des glyphes Volume, logique de mise en page du panneau
-  `ControlCenterButton` (WrapGrid/StackPanel) et principe d'accroche du
-  constructeur `IconView::IconView(void)`.
+  GPL-3.0) : listes des glyphes Volume, Réseau et Batterie, logique de mise en
+  page du panneau `ControlCenterButton` (WrapGrid/StackPanel) et principe
+  d'accroche du constructeur `IconView::IconView(void)`.
 - **Windhawk** ([ramensoftware/windhawk](https://github.com/ramensoftware/windhawk)),
   plateforme de modding Windows pour laquelle ce mod a été conçu et qui a
   servi de référence.

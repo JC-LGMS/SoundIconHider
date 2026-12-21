@@ -3,13 +3,18 @@
 // SoundIconHider.cpp — CLI + agent qui injectent SoundIconHiderPayload.dll
 // dans explorer.exe (processus de la barre des tâches).
 //
-//   SoundIconHider.exe on [--log]              masque l'icône Volume (installe le démarrage auto)
-//   SoundIconHider.exe off                     restaure l'icône et retire le démarrage auto
+//   SoundIconHider.exe on [--log]              masque les icônes système choisies (installe le démarrage auto)
+//   SoundIconHider.exe off                     restaure les icônes et retire le démarrage auto
 //   SoundIconHider.exe status                  affiche l'état
 //   SoundIconHider.exe autostart on|off        pilote le démarrage de l'agent avec Windows
 //   SoundIconHider.exe log on|off              active/désactive les journaux de diagnostic
+//   SoundIconHider.exe log path|open|clear     dossier, ouverture, vidage des journaux
 //   SoundIconHider.exe theme auto|light|dark   règle le thème de l'interface
 //   SoundIconHider.exe lang auto|fr|en         règle la langue (FR/EN)
+//   SoundIconHider.exe icons [...]             choisit les icônes système à masquer
+//   SoundIconHider.exe notify on|off           active/désactive la notification d'échec
+//   SoundIconHider.exe about                   informations sur l'application
+//   SoundIconHider.exe install|uninstall       installe dans LOCALAPPDATA/Programs ou désinstalle
 //   SoundIconHider.exe version                 affiche la version (alias --version, -v)
 //   SoundIconHiderAgent.exe                    agent résident (démarrage auto / lancé par on)
 //
@@ -17,6 +22,8 @@
 // utilisateur) : aucune élévation n'est nécessaire.
 
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <fcntl.h>
 #include <io.h>
@@ -28,6 +35,9 @@
 
 #include "../common/Lang.h"
 #include "../common/Version.h"
+
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
 
 #ifdef AGENT
 #define ENTRY_NAME AgentMain
@@ -70,6 +80,61 @@ std::wstring AgentPath() {
     return ModuleDir() + L"SoundIconHiderAgent.exe";
 }
 
+std::wstring LogDir() {
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
+        return L"";
+    }
+    return std::wstring(base) + L"\\SoundIconHider";
+}
+
+std::wstring InstallDir() {
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
+        return L"";
+    }
+    return std::wstring(base) + L"\\Programs\\SoundIconHider";
+}
+
+std::wstring StartMenuShortcutPath() {
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"APPDATA", base, MAX_PATH)) {
+        return L"";
+    }
+    return std::wstring(base) +
+           L"\\Microsoft\\Windows\\Start Menu\\Programs\\SoundIconHider.lnk";
+}
+
+bool CreateStartMenuShortcut(const std::wstring& target,
+                             const std::wstring& workDir) {
+    const std::wstring lnk = StartMenuShortcutPath();
+    if (lnk.empty()) {
+        return false;
+    }
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW* shellLink = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr,
+                                   CLSCTX_INPROC_SERVER, IID_IShellLinkW,
+                                   reinterpret_cast<void**>(&shellLink)))) {
+        shellLink->SetPath(target.c_str());
+        shellLink->SetWorkingDirectory(workDir.c_str());
+        shellLink->SetDescription(L"SoundIconHider");
+        shellLink->SetIconLocation(target.c_str(), 0);
+        IPersistFile* file = nullptr;
+        if (SUCCEEDED(shellLink->QueryInterface(
+                IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
+            ok = SUCCEEDED(file->Save(lnk.c_str(), TRUE));
+            file->Release();
+        }
+        shellLink->Release();
+    }
+    if (SUCCEEDED(init)) {
+        CoUninitialize();
+    }
+    return ok;
+}
+
 DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
     DWORD value = defaultValue;
     DWORD size = sizeof(value);
@@ -84,6 +149,38 @@ DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
 bool WriteDword(const wchar_t* name, DWORD value) {
     return RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD,
                            &value, sizeof(value)) == ERROR_SUCCESS;
+}
+
+constexpr DWORD kIconVolume = 1;
+constexpr DWORD kIconNetwork = 2;
+constexpr DWORD kIconBattery = 4;
+constexpr DWORD kIconsDefault = kIconVolume;
+
+DWORD CurrentHideIcons() {
+    return ReadDword(L"HideIcons", kIconsDefault) & 7;
+}
+
+std::wstring IconsText(DWORD bits) {
+    if (bits == 0) {
+        return T(L"aucune", L"none");
+    }
+    std::wstring text;
+    auto add = [&text](const wchar_t* name) {
+        if (!text.empty()) {
+            text += L", ";
+        }
+        text += name;
+    };
+    if (bits & kIconVolume) {
+        add(T(L"volume", L"volume"));
+    }
+    if (bits & kIconNetwork) {
+        add(T(L"réseau", L"network"));
+    }
+    if (bits & kIconBattery) {
+        add(T(L"batterie", L"battery"));
+    }
+    return text;
 }
 
 DWORD FindTrayPid() {
@@ -319,6 +416,71 @@ bool RestartShell() {
 }
 
 // ---------------------------------------------------------------------------
+// Notification d'échec (bulle système, sans élévation)
+// ---------------------------------------------------------------------------
+struct FailureNotice {
+    wchar_t text[512];
+};
+
+DWORD WINAPI FailureNoticeThread(LPVOID param) {
+    FailureNotice* notice = static_cast<FailureNotice*>(param);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SoundIconHiderNotify";
+    RegisterClassExW(&wc);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0,
+                                nullptr, nullptr, wc.hInstance, nullptr);
+    if (hwnd) {
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = hwnd;
+        nid.uID = 1;
+        nid.uFlags = NIF_ICON | NIF_TIP;
+        nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+        if (!nid.hIcon) {
+            nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        }
+        wcscpy_s(nid.szTip, L"SoundIconHider");
+        if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+            nid.uFlags = NIF_INFO;
+            wcscpy_s(nid.szInfoTitle, L"SoundIconHider");
+            wcscpy_s(nid.szInfo, notice->text);
+            nid.dwInfoFlags = NIIF_WARNING;
+            nid.uTimeout = 10000;
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+            Sleep(6000);
+            Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
+        DestroyWindow(hwnd);
+    }
+    delete notice;
+    return 0;
+}
+
+void ShowFailureNotification(const wchar_t* text) {
+    if (ReadDword(L"Notify", 1) == 0) {
+        AgentLog(T(L"notification d'echec desactivee",
+                   L"failure notification disabled"));
+        return;
+    }
+    auto* notice = new FailureNotice{};
+    wcscpy_s(notice->text, text);
+    HANDLE thread =
+        CreateThread(nullptr, 0, FailureNoticeThread, notice, 0, nullptr);
+    if (thread) {
+        CloseHandle(thread);
+        AgentLog(T(L"notification d'echec envoyee",
+                   L"failure notification sent"));
+    } else {
+        delete notice;
+        AgentLog(T(L"notification d'echec impossible",
+                   L"failure notification failed"));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Agent résident : injecte le payload dans chaque nouveau explorer et
 // vérifie que l'icône a bien été masquée (sinon redémarre explorer pour
 // injecter avant la création des icônes).
@@ -438,12 +600,18 @@ int AgentMain() {
                     AgentLog(T(L"restart explorer ignore (age de l'explorer inconnu) : relancez explorer pour masquer l'icone",
                                L"restart explorer ignored (unknown explorer age): restart explorer to hide the icon"));
                 }
+                ShowFailureNotification(
+                    T(L"Le masquage des icônes a échoué : relancez l'explorateur Windows (ou la session) pour réessayer.",
+                      L"Masking system icons failed: restart Windows Explorer (or sign out) to try again."));
             }
         } else if (shouldRestart && restarts >= 2 && !gaveUp) {
             gaveUp = true;
             AgentLog(T(L"abandon apres 2 redemarrages : icone non masquee (hookPid=%lu hookEarly=%lu)",
                        L"giving up after 2 restarts: icon not hidden (hookPid=%lu hookEarly=%lu)"),
                      hookPid, hookEarly);
+            ShowFailureNotification(
+                T(L"Le masquage des icônes a échoué après deux redémarrages de l'explorateur Windows.",
+                  L"Masking system icons failed after two Windows Explorer restarts."));
         }
         Sleep(gaveUp ? 1000 : 100);
     }
@@ -474,12 +642,16 @@ bool LaunchAgent() {
     return ok == TRUE;
 }
 
-bool WriteRunEntry() {
-    const std::wstring cmd = L"\"" + AgentPath() + L"\"";
+bool WriteRunEntryFor(const std::wstring& agentPath) {
+    const std::wstring cmd = L"\"" + agentPath + L"\"";
     const DWORD bytes =
         static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
     return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ,
                            cmd.c_str(), bytes) == ERROR_SUCCESS;
+}
+
+bool WriteRunEntry() {
+    return WriteRunEntryFor(AgentPath());
 }
 
 bool DeleteRunEntry() {
@@ -540,14 +712,14 @@ int CmdOn(bool enableLog) {
         Sleep(100);
         DWORD pid = FindTrayPid();
         if (pid && ReadDword(L"AppliedPid") == pid) {
-            wprintf(T(L"OK : icône Volume masquée (explorer pid %lu).\n",
-                      L"OK: Volume icon hidden (explorer pid %lu).\n"),
+            wprintf(T(L"OK : masquage actif (explorer pid %lu).\n",
+                      L"OK: masking active (explorer pid %lu).\n"),
                     pid);
             return 0;
         }
     }
-    wprintf(T(L"Échec : l'icône Volume n'a pas été masquée dans le délai imparti.\n",
-              L"Failed: the Volume icon was not hidden in time.\n"));
+    wprintf(T(L"Échec : le masquage n'a pas été confirmé dans le délai imparti.\n",
+              L"Failed: masking was not confirmed in time.\n"));
     return 1;
 }
 
@@ -560,8 +732,8 @@ int CmdOff() {
         Sleep(100);
         DWORD applied = ReadDword(L"AppliedPid");
         if (applied == 0 || applied != tray || !ProcessAlive(applied)) {
-            wprintf(T(L"OK : icône Volume restaurée, démarrage auto retiré.\n",
-                      L"OK: Volume icon restored, autostart removed.\n"));
+            wprintf(T(L"OK : icônes restaurées, démarrage auto retiré.\n",
+                      L"OK: icons restored, autostart removed.\n"));
             return 0;
         }
     }
@@ -598,14 +770,21 @@ int CmdStatus() {
                          : T(L"oui (tardif)", L"yes (late)"))
             : T(L"non", L"no");
     wprintf(T(L"Payload hooké  : %s\n", L"Payload hooked : %s\n"), hookText);
-    wprintf(T(L"Icône masquée  : %s\n", L"Icon hidden    : %s\n"),
-            pid && applied == pid ? T(L"oui", L"yes") : T(L"non", L"no"));
+    const DWORD hideIcons = CurrentHideIcons();
+    wprintf(T(L"Masquage actif : %s\n", L"Masking active : %s\n"),
+            pid && applied == pid && hideIcons != 0 ? T(L"oui", L"yes")
+                                                    : T(L"non", L"no"));
+    wprintf(T(L"Icônes masquées: %s\n", L"Hidden icons   : %s\n"),
+            IconsText(hideIcons).c_str());
     wprintf(T(L"Démarrage auto : %s\n", L"Autostart      : %s\n"),
             HasRunEntry() ? T(L"activé (on)", L"enabled (on)")
                           : T(L"désactivé (off)", L"disabled (off)"));
     wprintf(T(L"Journaux       : %s\n", L"Logs           : %s\n"),
             ReadDword(L"Log") ? T(L"activés (Log=1)", L"enabled (Log=1)")
                               : T(L"désactivés (Log=0)", L"disabled (Log=0)"));
+    wprintf(T(L"Notification   : %s\n", L"Notification   : %s\n"),
+            ReadDword(L"Notify", 1) ? T(L"activée", L"enabled")
+                                   : T(L"désactivée", L"disabled"));
     const DWORD theme = ReadDword(L"GuiTheme", 0);
     const wchar_t* themeText =
         theme == 1   ? T(L"clair (choix manuel)", L"light (manual)")
@@ -657,6 +836,18 @@ int CmdLog(bool enable) {
               L"OK: diagnostic logs %s.\n"),
             enable ? T(L"activés (Log=1)", L"enabled (Log=1)")
                    : T(L"désactivés (Log=0)", L"disabled (Log=0)"));
+    return 0;
+}
+
+int CmdNotify(bool enable) {
+    if (!WriteDword(L"Notify", enable ? 1 : 0)) {
+        wprintf(T(L"Impossible d'écrire le réglage Notify.\n",
+                  L"Unable to write the Notify setting.\n"));
+        return 2;
+    }
+    wprintf(T(L"OK : notification d'échec %s.\n",
+              L"OK: failure notification %s.\n"),
+            enable ? T(L"activée", L"enabled") : T(L"désactivée", L"disabled"));
     return 0;
 }
 
@@ -714,27 +905,306 @@ int CmdLang(const std::wstring& value) {
     return 0;
 }
 
+void PrintUsage();
+
+int CmdIcons(int argc, wchar_t** argv) {
+    if (argc == 2) {
+        wprintf(T(L"Icônes masquées : %s\n", L"Hidden icons: %s\n"),
+                IconsText(CurrentHideIcons()).c_str());
+        return 0;
+    }
+    DWORD bits = 0;
+    bool any = false;
+    std::wstring token;
+    auto flushToken = [&bits, &token]() -> bool {
+        if (token.empty()) {
+            return true;
+        }
+        bool ok = true;
+        if (_wcsicmp(token.c_str(), L"all") == 0 ||
+            _wcsicmp(token.c_str(), L"tous") == 0) {
+            bits |= 7;
+        } else if (_wcsicmp(token.c_str(), L"none") == 0 ||
+                   _wcsicmp(token.c_str(), L"aucune") == 0) {
+            bits = 0;
+        } else if (_wcsicmp(token.c_str(), L"volume") == 0) {
+            bits |= kIconVolume;
+        } else if (_wcsicmp(token.c_str(), L"network") == 0 ||
+                   _wcsicmp(token.c_str(), L"reseau") == 0 ||
+                   _wcsicmp(token.c_str(), L"r\u00e9seau") == 0) {
+            bits |= kIconNetwork;
+        } else if (_wcsicmp(token.c_str(), L"battery") == 0 ||
+                   _wcsicmp(token.c_str(), L"batterie") == 0) {
+            bits |= kIconBattery;
+        } else {
+            ok = false;
+        }
+        token.clear();
+        return ok;
+    };
+    for (int i = 2; i < argc; ++i) {
+        for (const wchar_t* p = argv[i]; *p; ++p) {
+            const wchar_t c = *p;
+            if (c == L',' || c == L'+' || c == L' ' || c == L'\t') {
+                if (!flushToken()) {
+                    PrintUsage();
+                    return 2;
+                }
+            } else {
+                token += c;
+            }
+        }
+        if (!flushToken()) {
+            PrintUsage();
+            return 2;
+        }
+        any = true;
+    }
+    if (!any) {
+        PrintUsage();
+        return 2;
+    }
+    if (!WriteDword(L"HideIcons", bits)) {
+        wprintf(T(L"Impossible d'écrire le réglage HideIcons.\n",
+                  L"Unable to write the HideIcons setting.\n"));
+        return 2;
+    }
+    wprintf(T(L"OK : icônes système masquées : %s\n",
+              L"OK: hidden system icons: %s\n"),
+            IconsText(bits).c_str());
+    return 0;
+}
+
+int CmdAbout() {
+    wprintf(
+        T(L"SoundIconHider %s\n"
+          L"Masque les icônes système (Volume, Réseau, Batterie) de la zone de "
+          L"notification Windows 11.\n"
+          L"Licence : GPL-3.0-or-later\n"
+          L"Copyright (C) 2026 Jean-Cyril Poiraud <jclgms@gmail.com>\n"
+          L"Dépôt : https://github.com/JC-LGMS/SoundIconHider\n"
+          L"Remerciements : m417z (mod Windhawk « Taskbar tray system icon "
+          L"tweaks », GPL-3.0), MinHook de Tsuda Kageyu (BSD 2-Clause), "
+          L"Pillow.\n",
+          L"SoundIconHider %s\n"
+          L"Hides system icons (Volume, Network, Battery) from the Windows 11 "
+          L"notification area.\n"
+          L"License: GPL-3.0-or-later\n"
+          L"Copyright (C) 2026 Jean-Cyril Poiraud <jclgms@gmail.com>\n"
+          L"Repository: https://github.com/JC-LGMS/SoundIconHider\n"
+          L"Acknowledgements: m417z (Windhawk mod \"Taskbar tray system icon "
+          L"tweaks\", GPL-3.0), MinHook by Tsuda Kageyu (BSD 2-Clause), "
+          L"Pillow.\n"),
+        SIH_VERSION_WSTRING);
+    return 0;
+}
+
+int CmdLogPath() {
+    const std::wstring dir = LogDir();
+    if (dir.empty()) {
+        wprintf(T(L"Impossible de trouver le dossier des journaux.\n",
+                  L"Unable to find the logs folder.\n"));
+        return 2;
+    }
+    wprintf(L"%s\n", dir.c_str());
+    return 0;
+}
+
+int CmdLogOpen() {
+    const std::wstring dir = LogDir();
+    if (dir.empty()) {
+        wprintf(T(L"Impossible de trouver le dossier des journaux.\n",
+                  L"Unable to find the logs folder.\n"));
+        return 2;
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const HINSTANCE result =
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr,
+                      SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) {
+        wprintf(T(L"Impossible d'ouvrir l'explorateur.\n",
+                  L"Unable to open Explorer.\n"));
+        return 2;
+    }
+    return 0;
+}
+
+int CmdLogClear(bool confirmed) {
+    if (!confirmed) {
+        wprintf(T(L"Pour confirmer la suppression des journaux de "
+                  L"SoundIconHider, utilisez : SoundIconHider.exe log clear "
+                  L"--yes\n",
+                  L"To confirm deleting the SoundIconHider logs, use: "
+                  L"SoundIconHider.exe log clear --yes\n"));
+        return 2;
+    }
+    const std::wstring dir = LogDir();
+    if (dir.empty()) {
+        wprintf(T(L"Impossible de trouver le dossier des journaux.\n",
+                  L"Unable to find the logs folder.\n"));
+        return 2;
+    }
+    const wchar_t* files[] = {L"agent.log", L"payload.log", L"agent.log.old",
+                              L"payload.log.old"};
+    bool failed = false;
+    for (const wchar_t* name : files) {
+        const std::wstring path = dir + L"\\" + name;
+        if (!DeleteFileW(path.c_str())) {
+            const DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                failed = true;
+            }
+        }
+    }
+    if (failed) {
+        wprintf(T(L"Impossible de supprimer certains journaux (fichier utilisé ?).\n",
+                  L"Unable to delete some logs (file in use?).\n"));
+        return 1;
+    }
+    wprintf(T(L"OK : journaux de diagnostic vidés.\n",
+              L"OK: diagnostic logs cleared.\n"));
+    return 0;
+}
+
+bool SamePath(const std::wstring& a, const std::wstring& b) {
+    wchar_t fa[MAX_PATH];
+    wchar_t fb[MAX_PATH];
+    if (!GetFullPathNameW(a.c_str(), MAX_PATH, fa, nullptr) ||
+        !GetFullPathNameW(b.c_str(), MAX_PATH, fb, nullptr)) {
+        return _wcsicmp(a.c_str(), b.c_str()) == 0;
+    }
+    return _wcsicmp(fa, fb) == 0;
+}
+
+int CmdInstall() {
+    const std::wstring src = ModuleDir();
+    const std::wstring dst = InstallDir();
+    if (src.empty() || dst.empty()) {
+        wprintf(T(L"Impossible de déterminer le dossier d'installation.\n",
+                  L"Unable to determine the install folder.\n"));
+        return 2;
+    }
+    const std::wstring parent = dst.substr(0, dst.find_last_of(L'\\'));
+    CreateDirectoryW(parent.c_str(), nullptr);
+    if (!CreateDirectoryW(dst.c_str(), nullptr) &&
+        GetLastError() != ERROR_ALREADY_EXISTS) {
+        wprintf(T(L"Impossible de créer %s.\n", L"Unable to create %s.\n"),
+                dst.c_str());
+        return 2;
+    }
+    const wchar_t* files[] = {L"SoundIconHider.exe", L"SoundIconHiderAgent.exe",
+                              L"SoundIconHiderGui.exe",
+                              L"SoundIconHiderPayload.dll"};
+    for (const wchar_t* name : files) {
+        const std::wstring from = src + name;
+        const std::wstring to = dst + L"\\" + name;
+        if (SamePath(from, to)) {
+            continue;
+        }
+        if (GetFileAttributesW(from.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            wprintf(T(L"Fichier manquant : %s\n", L"Missing file: %s\n"),
+                    from.c_str());
+            return 2;
+        }
+        if (!CopyFileW(from.c_str(), to.c_str(), FALSE)) {
+            wprintf(T(L"Impossible de copier %s (fichier utilisé ?).\n",
+                      L"Unable to copy %s (file in use?).\n"),
+                    to.c_str());
+            return 2;
+        }
+    }
+    if (!WriteRunEntryFor(dst + L"\\SoundIconHiderAgent.exe")) {
+        wprintf(T(L"Impossible d'écrire la clé Run.\n",
+                  L"Unable to write the Run key.\n"));
+        return 2;
+    }
+    if (!CreateStartMenuShortcut(dst + L"\\SoundIconHiderGui.exe", dst)) {
+        wprintf(T(L"Avertissement : raccourci du menu Démarrer non créé.\n",
+                  L"Warning: Start menu shortcut not created.\n"));
+    }
+    wprintf(T(L"OK : installé dans %s (démarrage avec Windows activé).\n",
+              L"OK: installed in %s (start with Windows enabled).\n"),
+            dst.c_str());
+    return 0;
+}
+
+int CmdUninstall() {
+    WriteDword(L"Enabled", 0);
+    DeleteRunEntry();
+    const std::wstring dst = InstallDir();
+    if (dst.empty()) {
+        wprintf(T(L"Impossible de déterminer le dossier d'installation.\n",
+                  L"Unable to determine the install folder.\n"));
+        return 2;
+    }
+    const wchar_t* files[] = {L"SoundIconHider.exe", L"SoundIconHiderAgent.exe",
+                              L"SoundIconHiderGui.exe",
+                              L"SoundIconHiderPayload.dll"};
+    bool failed = false;
+    for (const wchar_t* name : files) {
+        const std::wstring path = dst + L"\\" + name;
+        if (!DeleteFileW(path.c_str())) {
+            const DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                failed = true;
+            }
+        }
+    }
+    if (!failed) {
+        RemoveDirectoryW(dst.c_str());
+    }
+    const std::wstring lnk = StartMenuShortcutPath();
+    if (!lnk.empty()) {
+        DeleteFileW(lnk.c_str());
+    }
+    if (failed) {
+        wprintf(T(L"Avertissement : démarrage auto retiré, mais certains "
+                  L"fichiers de %s sont utilisés ; fermez SoundIconHider puis "
+                  L"supprimez ce dossier.\n",
+                  L"Warning: autostart removed, but some files in %s are in "
+                  L"use; close SoundIconHider then delete this folder.\n"),
+                dst.c_str());
+        return 1;
+    }
+    wprintf(T(L"OK : désinstallation terminée (%s supprimé).\n",
+              L"OK: uninstall complete (%s removed).\n"),
+            dst.c_str());
+    return 0;
+}
+
 void PrintUsage() {
     wprintf(T(
         L"Utilisation :\n"
-        L"  SoundIconHider.exe on [--log]             masque l'icône Volume et active le démarrage auto\n"
+        L"  SoundIconHider.exe on [--log]             masque les icônes choisies et active le démarrage auto\n"
         L"                                            (--log active en plus les journaux de diagnostic)\n"
-        L"  SoundIconHider.exe off                    restaure l'icône et retire le démarrage auto\n"
+        L"  SoundIconHider.exe off                    restaure les icônes et retire le démarrage auto\n"
         L"  SoundIconHider.exe status                 affiche l'état complet\n"
         L"  SoundIconHider.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
         L"  SoundIconHider.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
+        L"  SoundIconHider.exe log path|open|clear    dossier des journaux, l'ouvrir, le vider (--yes)\n"
         L"  SoundIconHider.exe theme auto|light|dark  règle le thème de l'interface (alias : clair, sombre)\n"
         L"  SoundIconHider.exe lang auto|fr|en        règle la langue (alias : francais, english)\n"
+        L"  SoundIconHider.exe icons [all|none|volume,network,battery]\n"
+        L"                                            choisit les icônes système à masquer\n"
+        L"  SoundIconHider.exe notify on|off          active/désactive la notification d'échec\n"
+        L"  SoundIconHider.exe about                  informations sur l'application\n"
+        L"  SoundIconHider.exe install|uninstall      installe dans LOCALAPPDATA/Programs (raccourci + clé Run) ou désinstalle\n"
         L"  SoundIconHider.exe version                affiche la version (alias : --version, -v)\n",
         L"Usage:\n"
-        L"  SoundIconHider.exe on [--log]             hides the Volume icon and enables autostart\n"
+        L"  SoundIconHider.exe on [--log]             hides the chosen icons and enables autostart\n"
         L"                                            (--log also enables diagnostic logs)\n"
-        L"  SoundIconHider.exe off                    restores the icon and removes autostart\n"
+        L"  SoundIconHider.exe off                    restores the icons and removes autostart\n"
         L"  SoundIconHider.exe status                 shows full status\n"
         L"  SoundIconHider.exe autostart on|off       enables/removes starting the agent with Windows\n"
         L"  SoundIconHider.exe log on|off             enables/disables diagnostic logs (hot)\n"
+        L"  SoundIconHider.exe log path|open|clear    logs folder, open it, clear it (--yes)\n"
         L"  SoundIconHider.exe theme auto|light|dark  sets the interface theme (aliases: clair, sombre)\n"
         L"  SoundIconHider.exe lang auto|fr|en        sets the language (aliases: francais, english)\n"
+        L"  SoundIconHider.exe icons [all|none|volume,network,battery]\n"
+        L"                                            chooses which system icons to hide\n"
+        L"  SoundIconHider.exe notify on|off          enables/disables the failure notification\n"
+        L"  SoundIconHider.exe about                  application information\n"
+        L"  SoundIconHider.exe install|uninstall      installs to LOCALAPPDATA/Programs (shortcut + Run value) or uninstalls\n"
         L"  SoundIconHider.exe version                shows the version (aliases: --version, -v)\n"));
 }
 
@@ -764,6 +1234,18 @@ int ConMain(int argc, wchar_t** argv) {
         argc == 2) {
         return CmdVersion();
     }
+    if (cmd == L"icons") {
+        return CmdIcons(argc, argv);
+    }
+    if (cmd == L"about" && argc == 2) {
+        return CmdAbout();
+    }
+    if (cmd == L"install" && argc == 2) {
+        return CmdInstall();
+    }
+    if (cmd == L"uninstall" && argc == 2) {
+        return CmdUninstall();
+    }
     if (cmd == L"autostart" && argc == 3) {
         std::wstring value = argv[2];
         if (value == L"on") {
@@ -773,13 +1255,27 @@ int ConMain(int argc, wchar_t** argv) {
             return CmdAutostart(false);
         }
     }
-    if (cmd == L"log" && argc == 3) {
-        std::wstring value = argv[2];
-        if (value == L"on") {
-            return CmdLog(true);
-        }
-        if (value == L"off") {
-            return CmdLog(false);
+    if (cmd == L"log") {
+        if (argc == 3) {
+            std::wstring value = argv[2];
+            if (value == L"on") {
+                return CmdLog(true);
+            }
+            if (value == L"off") {
+                return CmdLog(false);
+            }
+            if (value == L"path") {
+                return CmdLogPath();
+            }
+            if (value == L"open") {
+                return CmdLogOpen();
+            }
+            if (value == L"clear") {
+                return CmdLogClear(false);
+            }
+        } else if (argc == 4 && std::wstring(argv[2]) == L"clear" &&
+                   std::wstring(argv[3]) == L"--yes") {
+            return CmdLogClear(true);
         }
     }
     if (cmd == L"theme" && argc == 3) {
@@ -787,6 +1283,15 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"lang" && argc == 3) {
         return CmdLang(argv[2]);
+    }
+    if (cmd == L"notify" && argc == 3) {
+        std::wstring value = argv[2];
+        if (value == L"on") {
+            return CmdNotify(true);
+        }
+        if (value == L"off") {
+            return CmdNotify(false);
+        }
     }
     PrintUsage();
     return 2;

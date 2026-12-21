@@ -6,6 +6,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 > problèmes »** apparaît en premier et signale clairement ce qui a cassé,
 > régressé ou reste limité (✅ corrigé, ⚠️ limite ouverte, ❌ non testé).
 
+
 ## ⚠️ Problèmes connus (état actuel)
 
 - ❌ **Non testé** : redémarrage complet de Windows (seule la clé Run et un
@@ -22,9 +23,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
   session en cours, mais plus automatiquement au prochain logon tant que
   l'agent n'est pas relancé.
-- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll`
-  2610.23000.0 (Windows 11 26H2, build 26300.10253). Avec une autre version,
-  le hook refuse de s'installer et l'icône n'est pas masquée.
+- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 (Windows 11 26H2, build 26300.10253) et détecte le constructeur par signature ; avec une autre version, le hook refuse de s'installer et les icônes ne sont pas masquées.
 - ⚠️ **Antivirus/EDR** : l'injection de DLL dans `explorer.exe` peut être
   signalée (comportement de type injecteur générique).
 - ⚠️ **Recompilation** : `SoundIconHiderGui.exe` et `SoundIconHiderAgent.exe`
@@ -35,6 +34,106 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Version 1.1.0 : choix des icônes, À propos, installation, détection auto, notification
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — icônes non choisies réaffichées** : la première version du
+  masquage multi-icônes forçait `Visibility::Visible` sur toute icône non
+  sélectionnée, ce qui réaffichait une icône (Réseau) déjà masquée par
+  Windows. → chaque entrée mémorise désormais si le payload l'a masquée
+  lui-même (`hiddenByUs`/`disabledByUs`) ; il ne restaure que ces icônes et ne
+  touche pas aux autres. Vérifié : `icons volume` masque Volume et laisse
+  Réseau/Batterie dans leur état Windows ; `icons network` restaure Volume ;
+  `icons all` masque les trois puis `off` les restaure toutes.
+- ⚠️ **Corrigé — faux positif UIA quand Volume et Réseau sont masqués
+  ensemble** : `check_volume_icon.ps1` voyait un reste d'élément
+  `SystemTray.OmniButtonCenter` de 5 px désactivé (`IsEnabled=false`) et
+  annonçait `VOLUME VISIBLE`. → le contrôle exige désormais un élément actif
+  (`Enabled`) ; vérifié `VOLUME ABSENT` Volume masqué et `VOLUME VISIBLE`
+  Volume visible (Réseau masqué).
+- ⚠️ **Limite — notification d'échec** : bulle système
+  `Shell_NotifyIcon` (désactivable via `Notify=0`) ; son affichage dépend des
+  réglages Windows (notifications / mode Ne pas déranger). Le chemin d'échec
+  réel (payload temporairement retiré, injection en échec, deux redémarrages
+  d'explorer puis abandon) a été exécuté : journal `notification d'echec
+  envoyee` ; l'apparition visuelle de la bulle n'a pas été contrôlée avec Ne
+  pas déranger actif.
+- ⚠️ **Limite — détection automatique de `SystemTray.dll`** : la signature de
+  30 octets du constructeur `IconView::IconView(void)` reste propre à la
+  version 2610.23000.0 ; une mise à jour Windows la change et le hook refuse
+  alors de s'installer proprement (journal + `HookUnsupported`, aucun crash).
+- ⚠️ **Limite — désinstallation** : si l'interface ou l'agent est lancé depuis
+  `%LOCALAPPDATA%\Programs\SoundIconHider`, ses fichiers sont verrouillés ;
+  `uninstall` retire quand même `Enabled`, la clé Run et les fichiers non
+  utilisés, puis signale qu'il faut fermer l'application et supprimer le
+  dossier. Les réglages et journaux sont conservés volontairement.
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur,
+  et affichage visuel de la notification avec Ne pas déranger actif.
+
+### Nouveautés
+
+- **Numéro de version** déplacé en bas au centre de l'interface (`v1.1.0`),
+  retiré de la barre de titre et de l'en-tête Journaux ; `Status` et `about`
+  affichent `1.1.0`.
+- **Journaux** : titres `Agent (agent.log)` et `Payload (payload.log)`
+  soulignés et cliquables (ouvre l'explorateur avec `/select` sur le fichier,
+  ou le dossier s'il n'existe pas) ; bouton corbeille avec confirmation pour
+  supprimer `agent.log`, `payload.log` et leurs `.old` (mêmes fichiers que
+  `log clear --yes`). CLI : `log path|open|clear [--yes]`.
+- **Panneau « À propos »** : fenêtre modale thémée (titre, version, licence
+  GPL-3.0-or-later, copyright, lien dépôt cliquable, remerciements, bouton
+  Fermer ; Échap/Entrée ferment). CLI : `about`.
+- **Choix des icônes système** : `HideIcons` (bits 1=Volume, 2=Réseau,
+  4=Batterie ; défaut Volume), segments Volume/Réseau/Batterie dans
+  l'interface, commande `icons [all|none|volume,network,battery]` (alias
+  français `reseau`/`réseau`/`batterie`). Payload : listes de glyphes Réseau et
+  Batterie du mod Windhawk + `SystemTray.BatteryIconContent`, mémorisation
+  par icône, réapplication à chaud sur changement de `HideIcons`.
+- **Installer / Désinstaller** : bouton dans le pied de fenêtre et commandes
+  `install`/`uninstall` ; copie des 4 binaires dans
+  `%LOCALAPPDATA%\Programs\SoundIconHider`, raccourci
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SoundIconHider.lnk` vers
+  l'interface, clé Run pointant vers l'agent installé, sans élévation ;
+  désinstallation réversible (Enabled=0, clé Run et raccourci retirés,
+  fichiers supprimés, journaux conservés).
+- **Détection automatique de `SystemTray.dll`** : recherche de la signature du
+  constructeur dans les sections exécutables (unique), plus de
+  `TimeDateStamp`/`SizeOfImage`/RVA codés en dur ; RVA journalisée.
+- **Notification d'échec** : interrupteur dans l'interface, `notify on|off`,
+  ligne `Notification` dans `status` ; bulle système émise par l'agent quand
+  il abandonne après deux redémarrages ou refuse de redémarrer un explorer
+  trop ancien.
+- **État** : libellé « Icônes » (Masquées/Visibles) au lieu de « Icône
+  Volume », `Masquage actif` tient compte de `HideIcons=0`.
+
+### Tests
+
+- `smoke_test.ps1` étendu à 45 vérifications (version 1.1.0, `icons`, `notify`,
+  `about`, `log path`, `log clear` sans `--yes`, arguments invalides) ;
+  sauvegarde/restauration de `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`
+  et de la clé Run.
+- CLI : `install`/`uninstall` testés (4 fichiers copiés, clé Run pointant vers
+  le dossier installé, désinstallation complète) ; `status` avec Volume /
+  Réseau / Batterie masqués puis restaurés ; `about`.
+- GUI : captures clair/sombre ; segments Volume/Réseau/Batterie (passage
+  Volume+Réseau+Batterie → Volume seul vérifié dans `HideIcons`) ;
+  interrupteur notification ; panneau À propos (capture, fermeture Échap) ;
+  Installer/Désinstaller avec confirmation ; corbeille (Annuler conserve les
+  2 journaux, Oui les supprime) ; liens Agent et Payload (ouverture de
+  l'explorateur dans un nouvel onglet/fenêtre sur le dossier des journaux) ;
+  interrupteur principal (masquage effectif, `VOLUME ABSENT`) ; démarrage
+  auto.
+- Payload : détection auto (RVA `3AE28` journalisée), masquage/restauration
+  Volume, Réseau, Batterie (journal payload : 1, 1 puis 3 masquages et
+  restaurations).
+- Échec réel de notification : payload retiré temporairement, agent lancé à la
+  main → 3 échecs d'injection, 2 redémarrages d'explorer, abandon et
+  `notification d'echec envoyee` dans `agent.log` ; payload restauré et état
+  final rétabli (`on --log`, icône Volume masquée, agent + interface ouverts).
+- Build OK, classifieur 32 cas et lecture des journaux OK ; CI GitHub Actions
+  (build + classifieur + lecture journaux + smoke test) à vérifier sur le
+  commit poussé.
 ## 2026-12-21 — Numéro de version 1.0.0
 
 ### ⚠️ Erreurs et problèmes

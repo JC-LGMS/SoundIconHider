@@ -51,16 +51,21 @@ namespace Core = winrt::Windows::UI::Core;
 namespace {
 
 // ---------------------------------------------------------------------------
-// Build de SystemTray.dll prise en charge (Windows 11 26H2, build 26300).
-// Voir README.md pour mettre à jour ces valeurs après une mise à jour Windows.
+// Détection automatique du constructeur IconView::IconView(void) dans
+// SystemTray.dll : signature des 30 premiers octets (prologue + cadre de pile),
+// unique dans la section .text de la version ciblée. Voir README.md.
 // ---------------------------------------------------------------------------
-constexpr DWORD kExpectedTimeDateStamp = 0x6ADBF8AA;
-constexpr DWORD kExpectedSizeOfImage = 0x204000;
-constexpr DWORD kIconViewCtorRva = 0x3AE28;
-constexpr BYTE kExpectedPrologue[] = {
-    0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74,
-    0x24, 0x18, 0x55, 0x57, 0x41, 0x54,
+constexpr BYTE kCtorSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18,
+    0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D,
+    0x6C, 0x24, 0xC9, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00,
 };
+
+enum class TrayIconKind { Unknown, Volume, Network, Battery };
+constexpr DWORD kIconVolume = 1;
+constexpr DWORD kIconNetwork = 2;
+constexpr DWORD kIconBattery = 4;
+constexpr DWORD kIconsDefault = kIconVolume;
 
 using sih::kRegSubKey;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
@@ -153,6 +158,7 @@ bool WriteRegDword(const wchar_t* name, DWORD value) {
 // État partagé
 // ---------------------------------------------------------------------------
 std::atomic<bool> g_enabled{false};
+std::atomic<DWORD> g_hideIcons{kIconsDefault};
 std::atomic<bool> g_hookDone{false};
 std::atomic<bool> g_hookUnsupported{false};
 std::mutex g_hookMutex;
@@ -209,6 +215,13 @@ void FlushPendingHook() {
 
 struct VolumeEntry {
     winrt::weak_ref<FrameworkElement> iconView;
+    bool hiddenByUs = false;
+    bool disabledByUs = false;
+};
+
+struct EntryState {
+    bool hiddenByUs = false;
+    bool disabledByUs = false;
 };
 
 std::mutex g_entriesMutex;
@@ -282,22 +295,81 @@ FrameworkElement FindChildByClassName(FrameworkElement element,
 // ---------------------------------------------------------------------------
 // Glyphes Segoe Fluent correspondant à l'icône Volume
 // ---------------------------------------------------------------------------
-bool IsVolumeGlyph(const winrt::hstring& text) {
+TrayIconKind IdentifyTrayIcon(const winrt::hstring& text) {
     std::wstring_view sv(text);
     if (sv.size() != 1) {
-        return false;
+        return TrayIconKind::Unknown;
     }
     switch (sv[0]) {
-        case L'\uE74F':  // Muet
-        case L'\uE992':  // Volume 0
-        case L'\uE993':  // Volume 1
-        case L'\uE994':  // Volume 2
-        case L'\uE995':  // Volume 3
-        case L'\uEA85':  // Volume désactivé
-        case L'\uEBC5':  // Barres de volume
-            return true;
+        // Volume.
+        case L'\uE74F':
+        case L'\uE992':
+        case L'\uE993':
+        case L'\uE994':
+        case L'\uE995':
+        case L'\uEA85':
+        case L'\uEBC5':
+            return TrayIconKind::Volume;
+
+        // Réseau (liste du mod Windhawk taskbar-tray-system-icon-tweaks).
+        case L'\uE709':
+        case L'\uE7F4':
+        case L'\uE839':
+        case L'\uE86C':
+        case L'\uE86D':
+        case L'\uE86E':
+        case L'\uE86F':
+        case L'\uE870':
+        case L'\uEAA1':
+        case L'\uEAA2':
+        case L'\uEAA3':
+        case L'\uEAA4':
+        case L'\uEAA5':
+        case L'\uEAA8':
+        case L'\uEC1E':
+        case L'\uEC3C':
+        case L'\uEC3D':
+        case L'\uEC3E':
+        case L'\uEC3F':
+        case L'\uF384':
+        case L'\uF8C0':
+        case L'\uF8C1':
+        case L'\uF8C2':
+        case L'\uF8C3':
+        case L'\uF8C4':
+        case L'\uF8C5':
+        case L'\uF8C6':
+        case L'\uF8C7':
+        case L'\uF8C8':
+        case L'\uF8C9':
+        case L'\uF8CA':
+        case L'\uF8CB':
+        case L'\uF8CC':
+            return TrayIconKind::Network;
+
+        // Batterie (TextIconContent ; BatteryIconContent est traité à part).
+        case L'\uE3C1': case L'\uE3C2': case L'\uE3C3': case L'\uE3C4':
+        case L'\uE3C5': case L'\uE3C6': case L'\uE3C7': case L'\uE3C8':
+        case L'\uE3C9': case L'\uE3CA': case L'\uE3CB':
+        case L'\uE408': case L'\uE409': case L'\uE40A': case L'\uE40B':
+        case L'\uE40C': case L'\uE40D': case L'\uE40E': case L'\uE40F':
+        case L'\uE410': case L'\uE411': case L'\uE412': case L'\uE413':
+        case L'\uE414': case L'\uE415': case L'\uE416': case L'\uE417':
+        case L'\uE418': case L'\uE419': case L'\uE41A': case L'\uE41B':
+        case L'\uE41C': case L'\uE41D':
+        case L'\uEBA0': case L'\uEBA1': case L'\uEBA2': case L'\uEBA3':
+        case L'\uEBA4': case L'\uEBA5': case L'\uEBA6': case L'\uEBA7':
+        case L'\uEBA8': case L'\uEBA9': case L'\uEBAA': case L'\uEBAB':
+        case L'\uEBAC': case L'\uEBAD': case L'\uEBAE': case L'\uEBAF':
+        case L'\uEBB0': case L'\uEBB1': case L'\uEBB2': case L'\uEBB3':
+        case L'\uEBB4': case L'\uEBB5': case L'\uEBB6': case L'\uEBB7':
+        case L'\uEBB8': case L'\uEBB9': case L'\uEBBA': case L'\uEBBB':
+        case L'\uEBBC': case L'\uEBBD': case L'\uEBBE': case L'\uEBBF':
+        case L'\uEBC0':
+        case L'\uEB17': case L'\uEC02': case L'\uF1E8':
+            return TrayIconKind::Battery;
     }
-    return false;
+    return TrayIconKind::Unknown;
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +589,28 @@ void RememberVolumeEntry(FrameworkElement iconView) {
             return;
         }
     }
-    g_entries.push_back({winrt::make_weak(iconView)});
+    g_entries.push_back({winrt::make_weak(iconView), false, false});
+}
+
+EntryState GetEntryState(FrameworkElement iconView) {
+    std::lock_guard<std::mutex> lock(g_entriesMutex);
+    for (const auto& e : g_entries) {
+        if (e.iconView.get() == iconView) {
+            return {e.hiddenByUs, e.disabledByUs};
+        }
+    }
+    return {};
+}
+
+void SetEntryState(FrameworkElement iconView, EntryState state) {
+    std::lock_guard<std::mutex> lock(g_entriesMutex);
+    for (auto& e : g_entries) {
+        if (e.iconView.get() == iconView) {
+            e.hiddenByUs = state.hiddenByUs;
+            e.disabledByUs = state.disabledByUs;
+            return;
+        }
+    }
 }
 
 bool IsRememberedVolumeEntry(FrameworkElement iconView) {
@@ -541,49 +634,85 @@ void ApplyControlCenterButtonIconStyle(FrameworkElement iconView) {
         return;
     }
 
-    // Seule l'icône Volume nous intéresse ; les autres (batterie...) sont ignorées.
-    FrameworkElement textIconContent =
-        FindChildByClassName(contentGrid, L"SystemTray.TextIconContent");
-    if (!textIconContent) {
-        return;
-    }
-
-    Controls::TextBlock innerTextBlock = nullptr;
-    child = textIconContent;
-    if ((child = FindChildByName(child, L"ContainerGrid")) &&
-        (child = FindChildByName(child, L"Base")) &&
-        (child = FindChildByName(child, L"InnerTextBlock"))) {
-        innerTextBlock = child.as<Controls::TextBlock>();
+    // Icône Volume, Réseau ou Batterie (SystemTray.BatteryIconContent).
+    FrameworkElement iconContent = nullptr;
+    TrayIconKind kind = TrayIconKind::Unknown;
+    iconContent =
+        FindChildByClassName(contentGrid, L"SystemTray.BatteryIconContent");
+    if (iconContent) {
+        kind = TrayIconKind::Battery;
     } else {
-        Log(T(L"Apply: InnerTextBlock introuvable",
-              L"Apply: InnerTextBlock not found"));
-        return;
+        iconContent =
+            FindChildByClassName(contentGrid, L"SystemTray.TextIconContent");
+        if (!iconContent) {
+            return;
+        }
+        Controls::TextBlock innerTextBlock = nullptr;
+        child = iconContent;
+        if ((child = FindChildByName(child, L"ContainerGrid")) &&
+            (child = FindChildByName(child, L"Base")) &&
+            (child = FindChildByName(child, L"InnerTextBlock"))) {
+            innerTextBlock = child.as<Controls::TextBlock>();
+        } else {
+            Log(T(L"Apply: InnerTextBlock introuvable",
+                  L"Apply: InnerTextBlock not found"));
+            return;
+        }
+        kind = IdentifyTrayIcon(innerTextBlock.Text());
+        if (kind == TrayIconKind::Unknown &&
+            !IsRememberedVolumeEntry(iconView)) {
+            return;
+        }
     }
-
-    const bool volumeGlyph = IsVolumeGlyph(innerTextBlock.Text());
-    if (!volumeGlyph && !IsRememberedVolumeEntry(iconView)) {
-        return;
-    }
-    if (volumeGlyph) {
+    if (kind != TrayIconKind::Unknown) {
         RememberVolumeEntry(iconView);
     }
 
-    bool hide = g_enabled.load();
-    bool hidden = textIconContent.Visibility() == Visibility::Collapsed;
-    if (hide != hidden) {
-        Log(hide ? T(L"Masquage de l' icône volume", L"Hiding the volume icon")
-                 : T(L"Restauration de l' icône volume",
-                     L"Restoring the volume icon"));
-        textIconContent.Visibility(hide ? Visibility::Collapsed
-                                        : Visibility::Visible);
-        if (auto control = iconView.try_as<Controls::Control>()) {
-            control.IsEnabled(!hide);
+    EntryState state = GetEntryState(iconView);
+    const bool enabled = g_enabled.load();
+    bool requested = false;
+    if (kind == TrayIconKind::Unknown) {
+        // Entrée mémorisée dont le glyphe n'est plus reconnu : conserve l'état
+        // masqué tant que le masquage est actif, restaure sinon.
+        requested = enabled && state.hiddenByUs;
+    } else {
+        const DWORD bit = kind == TrayIconKind::Volume    ? kIconVolume
+                          : kind == TrayIconKind::Network ? kIconNetwork
+                                                          : kIconBattery;
+        requested = enabled && (g_hideIcons.load() & bit) != 0;
+    }
+
+    auto control = iconView.try_as<Controls::Control>();
+    if (requested) {
+        // Ne revendique (hiddenByUs) que les icônes qu'on masque réellement :
+        // une icône déjà masquée par Windows n'est pas modifiée à la
+        // restauration.
+        if (iconContent.Visibility() != Visibility::Collapsed) {
+            Log(T(L"Masquage d'une icône système",
+                  L"Hiding a system icon"));
+            iconContent.Visibility(Visibility::Collapsed);
+            state.hiddenByUs = true;
+        }
+        if (state.hiddenByUs && control && control.IsEnabled()) {
+            control.IsEnabled(false);
+            state.disabledByUs = true;
+        }
+    } else if (state.hiddenByUs || state.disabledByUs) {
+        Log(T(L"Restauration d'une icône système",
+              L"Restoring a system icon"));
+        if (state.hiddenByUs) {
+            iconContent.Visibility(Visibility::Visible);
+            state.hiddenByUs = false;
+        }
+        if (state.disabledByUs && control) {
+            control.IsEnabled(true);
+            state.disabledByUs = false;
         }
     }
-    // État observable par l'agent (vérifie que l'icône a bien été prise en
-    // charge, sinon il redémarre explorer pour injecter plus tôt).
-    WriteRegDword(L"AppliedPid",
-                  hide ? GetCurrentProcessId() : 0);
+    SetEntryState(iconView, state);
+    // État observable par l'agent (vérifie que le payload est actif, sinon il
+    // redémarre explorer pour injecter plus tôt).
+    WriteRegDword(L"AppliedPid", enabled ? GetCurrentProcessId() : 0);
 
     // Le panneau parent contient [volume, réseau, batterie] ; il faut recalculer
     // ses marges dès que l'un des éléments change d'état.
@@ -740,6 +869,48 @@ VOID NTAPI DllNotificationCallback(ULONG reason,
     }
 }
 
+// Recherche la signature du constructeur IconView::IconView(void) dans les
+// sections exécutables du module ; renvoie nullptr si absente ou ambiguë.
+BYTE* FindIconViewCtor(HMODULE module, int& matches) {
+    matches = 0;
+    const BYTE* base = reinterpret_cast<const BYTE*>(module);
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+    const DWORD sizeOfImage = nt->OptionalHeader.SizeOfImage;
+    BYTE* found = nullptr;
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        if ((section->Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) {
+            continue;
+        }
+        DWORD va = section->VirtualAddress;
+        DWORD size = section->Misc.VirtualSize
+                         ? section->Misc.VirtualSize
+                         : section->SizeOfRawData;
+        if (va >= sizeOfImage) {
+            continue;
+        }
+        if (size > sizeOfImage - va) {
+            size = sizeOfImage - va;
+        }
+        if (size < sizeof(kCtorSignature)) {
+            continue;
+        }
+        BYTE* start = const_cast<BYTE*>(base) + va;
+        BYTE* last = start + size - sizeof(kCtorSignature);
+        for (BYTE* p = start; p <= last; ++p) {
+            if (memcmp(p, kCtorSignature, sizeof(kCtorSignature)) == 0) {
+                ++matches;
+                found = p;
+                if (matches > 1) {
+                    return nullptr;
+                }
+            }
+        }
+    }
+    return matches == 1 ? found : nullptr;
+}
+
 void HookSystemTray(HMODULE module, bool early) {
     std::lock_guard<std::mutex> lock(g_hookMutex);
     if (g_hookDone.load() || g_hookUnsupported.load()) {
@@ -749,24 +920,16 @@ void HookSystemTray(HMODULE module, bool early) {
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(module);
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(
         reinterpret_cast<BYTE*>(module) + dos->e_lfanew);
-    DWORD timeDateStamp = nt->FileHeader.TimeDateStamp;
-    DWORD sizeOfImage = nt->OptionalHeader.SizeOfImage;
+    const DWORD timeDateStamp = nt->FileHeader.TimeDateStamp;
+    const DWORD sizeOfImage = nt->OptionalHeader.SizeOfImage;
 
-    if (timeDateStamp != kExpectedTimeDateStamp ||
-        sizeOfImage != kExpectedSizeOfImage) {
+    int matches = 0;
+    BYTE* target = FindIconViewCtor(module, matches);
+    if (!target) {
         g_hookUnsupported.store(true);
-        QueueLog(T(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
-                   L"SystemTray.dll not supported (timestamp %08X, size %X)"),
-                 timeDateStamp, sizeOfImage);
-        return;
-    }
-
-    BYTE* target = reinterpret_cast<BYTE*>(module) + kIconViewCtorRva;
-    if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
-        g_hookUnsupported.store(true);
-        QueueLog(T(L"Prologue inattendu à RVA %X",
-                   L"Unexpected prologue at RVA %X"),
-                 kIconViewCtorRva);
+        QueueLog(T(L"Signature IconView introuvable ou ambiguë dans SystemTray.dll (%d occurrence(s), timestamp %08X, taille %X)",
+                   L"IconView signature not found or ambiguous in SystemTray.dll (%d match(es), timestamp %08X, size %X)"),
+                 matches, timeDateStamp, sizeOfImage);
         return;
     }
 
@@ -792,9 +955,10 @@ void HookSystemTray(HMODULE module, bool early) {
     // (early=0, icônes existantes non masquées → l'agent redémarre explorer).
     g_hookDone.store(true);
     QueueHookStatus(GetCurrentProcessId(), early);
-    QueueLog(T(L"Hook IconView::IconView installé (%p)",
-               L"Hook IconView::IconView installed (%p)"),
-             target);
+    QueueLog(T(L"Hook IconView::IconView installé (%p, RVA %X, auto-détecté)",
+               L"Hook IconView::IconView installed (%p, RVA %X, auto-detected)"),
+             target,
+             static_cast<DWORD>(target - reinterpret_cast<BYTE*>(module)));
 }
 
 // ---------------------------------------------------------------------------
@@ -814,13 +978,17 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
             bool enabled = ReadRegDword(L"Enabled", 0) != 0;
             bool previous = g_enabled.exchange(enabled);
             g_logEnabled.store(ReadRegDword(L"Log", 0) != 0);
+            const DWORD hideIcons =
+                ReadRegDword(L"HideIcons", kIconsDefault) & 7;
+            const DWORD previousIcons = g_hideIcons.exchange(hideIcons);
             DWORD kick = ReadRegDword(L"Kick", 0);
             if (previous != enabled) {
                 Log(L"Enabled -> %d", enabled ? 1 : 0);
             }
             // Kick : l'agent demande de republier AppliedPid (payload déjà
             // chargé au moment où il a détecté explorer).
-            if (previous != enabled || kick != lastKick) {
+            if (previous != enabled || previousIcons != hideIcons ||
+                kick != lastKick) {
                 lastKick = kick;
                 PostReapply();
             }
@@ -847,7 +1015,9 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
 DWORD WINAPI InitThread(LPVOID) {
     g_logEnabled.store(ReadRegDword(L"Log", 0) != 0);
     g_enabled.store(ReadRegDword(L"Enabled", 0) != 0);
-    Log(L"Init (enabled=%d)", g_enabled.load() ? 1 : 0);
+    g_hideIcons.store(ReadRegDword(L"HideIcons", kIconsDefault) & 7);
+    Log(L"Init (enabled=%d, icons=%lu)", g_enabled.load() ? 1 : 0,
+        g_hideIcons.load());
 
     // Si SystemTray.dll est déjà chargé, les icônes existent peut-être déjà :
     // le hook sera posé trop tard pour elles (l'agent s'en aperçoit via

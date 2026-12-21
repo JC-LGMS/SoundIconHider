@@ -44,6 +44,7 @@ if ($el.Current.ClassName -eq 'SystemTray.OmniButtonCenter' -and
       Class = $el.Current.ClassName
       AutomationId = $aid
       Offscreen = $el.Current.IsOffscreen
+      Enabled = $el.Current.IsEnabled
       Bounds = $el.Current.BoundingRectangle.ToString()
     }
   }
@@ -53,8 +54,13 @@ if ($Verbose) {
   $hits | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Output
 }
 
-# Seuls les éléments réellement visibles (dans la barre, pas hors écran) comptent.
-$visible = @($hits | Where-Object { -not $_.Offscreen -and $_.Bounds -ne '' -and $_.Bounds -notmatch 'Empty' })
+# Seuls les éléments réellement visibles et actifs (dans la barre, pas hors
+# écran ni désactivés par le masquage) comptent : une icône masquée peut laisser
+# un reste UIA de quelques pixels avec IsEnabled=false.
+$visible = @($hits | Where-Object {
+  -not $_.Offscreen -and $_.Enabled -and $_.Bounds -ne '' -and
+  $_.Bounds -notmatch 'Empty'
+})
 if ($visible.Count -gt 0) {
   Write-Output ("VOLUME VISIBLE ({0} element(s))" -f $visible.Count)
   exit 0

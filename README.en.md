@@ -2,8 +2,9 @@
 
 [Français](README.md) | **English**
 
-Hides the **Volume** icon from the Windows 11 notification area (system tray)
-without uninstalling or modifying any other application.
+Hides the **Volume**, **Network** and **Battery** system icons (selectable)
+from the Windows 11 notification area (system tray) without uninstalling or
+modifying any other application.
 
 Windows 11 24H2+ no longer provides a native setting to hide system icons
 (Volume / Network / Battery): Settings → Personalization → Taskbar only lists
@@ -12,16 +13,28 @@ any effect. This tool acts directly on the taskbar XAML UI.
 
 ## Features
 
-- Instant hiding and restoring of the notification area Volume icon.
+- Instant hiding and restoring of the selected system icons (Volume, Network,
+  Battery; Volume by default); unselected icons are not touched, even when
+  Windows already hides them.
 - Everything runs as a standard user, with no administrator rights; per-user
   settings under `HKCU` and full reversibility (`off`).
-- CLI (`on`, `off`, `status`), resident agent and automatic startup at sign-in.
-- Graphical interface: Enable / Start with Windows switches, detailed status,
+- CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
+  `install`/`uninstall`, `version`), resident agent and automatic startup at
+  sign-in.
+- Graphical interface: Enable / Start with Windows / Failure notification
+  switches, Volume / Network / Battery segment selection, detailed status,
   colour-coded Agent and Payload logs (errors and warnings are highlighted),
-  light/dark `Auto` or manual theme (using the system palette in High Contrast
-  mode) following the Windows accent colour, **French or English UI**
-  (`Auto` follows Windows, manual `FR`/`EN`), mixed-DPI monitor support, and
-  window position/size persistence.
+  **clickable log file names** (opens Explorer with the file selected) and a
+  **trash button with confirmation** to clear application logs, an **About**
+  panel, an **Install / Uninstall** button into
+  `%LOCALAPPDATA%\Programs\SoundIconHider`, version number centred at the
+  bottom of the window, light/dark `Auto` or manual theme (using the system
+  palette in High Contrast mode) following the Windows accent colour,
+  **French or English UI** (`Auto` follows Windows, manual `FR`/`EN`),
+  mixed-DPI monitor support, and window position/size persistence.
+- Automatic `SystemTray.dll` detection by signature (no hard-coded RVA or
+  `TimeDateStamp`) and a system notification when masking fails (can be
+  disabled, `Notify`).
 - Full French/English localisation: UI, CLI, agent and payload messages; log
   lines already written keep their original language.
 
@@ -31,20 +44,31 @@ any effect. This tool acts directly on the taskbar XAML UI.
 cd bin
 
 .\SoundIconHiderGui.exe              # graphical interface
-.\SoundIconHider.exe on              # hides the icon + starts the agent + autostart
-.\SoundIconHider.exe off             # restores the icon + removes autostart
+.\SoundIconHider.exe on              # hides the chosen icons + starts the agent + autostart
+.\SoundIconHider.exe off             # restores the icons + removes autostart
 .\SoundIconHider.exe status          # full status
 .\SoundIconHider.exe on --log        # same as "on" and enables diagnostic logs
+.\SoundIconHider.exe icons           # shows the chosen icons
+.\SoundIconHider.exe icons volume    # Volume only (default)
+.\SoundIconHider.exe icons volume,network,battery   # combination (or all / none)
 .\SoundIconHider.exe autostart on    # starts the agent with Windows
 .\SoundIconHider.exe autostart off   # removes startup with Windows
 .\SoundIconHider.exe log on          # enables diagnostic logs (live)
 .\SoundIconHider.exe log off         # disables diagnostic logs (live)
+.\SoundIconHider.exe log path        # logs folder
+.\SoundIconHider.exe log open        # opens the logs folder in Explorer
+.\SoundIconHider.exe log clear --yes # clears agent.log / payload.log and their .old files
+.\SoundIconHider.exe notify on       # enables the failure notification (default)
+.\SoundIconHider.exe notify off      # disables the failure notification
 .\SoundIconHider.exe theme auto      # interface theme: follows Windows
 .\SoundIconHider.exe theme light     # light theme (alias: clair)
 .\SoundIconHider.exe theme dark      # dark theme (alias: sombre)
 .\SoundIconHider.exe lang auto       # language: follows Windows
 .\SoundIconHider.exe lang fr         # French (aliases: francais, french)
 .\SoundIconHider.exe lang en         # English (aliases: english, anglais)
+.\SoundIconHider.exe about           # information, licence, repository, credits
+.\SoundIconHider.exe install         # copies to %LOCALAPPDATA%\Programs\SoundIconHider + Run value
+.\SoundIconHider.exe uninstall       # disables, removes the Run value and deletes installed files
 .\SoundIconHider.exe version         # version (aliases: --version, -v)
 ```
 
@@ -53,23 +77,38 @@ feature must keep this GUI/CLI parity:
 
 | Option | Command | Effect |
 |---|---|---|
-| Hide / restore the Volume icon | `on` / `off` | Enables/disables masking, the agent and (for `on`/`off`) autostart |
+| Hide / restore icons | `on` / `off` | Enables/disables masking, the agent and (for `on`/`off`) autostart |
+| System icons to hide | `icons [all\|none\|volume,network,battery]` | Writes `HideIcons` (bits 1=Volume, 2=Network, 4=Battery; default 1); applied live |
 | Start with Windows | `autostart on\|off` | Adds/removes only the Run value, without stopping the running agent |
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
+| Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
+| Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
-| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.0.0`; version is also shown in the title bar, Logs header and `status` |
-| Full status | `status` | Setting, agent, explorer, payload, icon, autostart, logs, theme, language, version |
+| About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
+| Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\SoundIconHider`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.1.0`; version is also shown centred at the bottom of the window and in `status` |
+| Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
   `SoundIconHider` value under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (starts
   `SoundIconHiderAgent.exe` at sign-in) and injects the payload into
   `explorer.exe`. It does not change the log setting, except with `--log`,
-  which enables logs (`Log=1`).
-- `off` sets `Enabled=0`: the payload immediately restores the icon, the agent
-  stops and the Run value is removed. The payload stays loaded in explorer
-  until its next restart, with no effect.
+  which enables logs (`Log=1`), nor the icon selection.
+- `off` sets `Enabled=0`: the payload immediately restores the icons it hid,
+  the agent stops and the Run value is removed. The payload stays loaded in
+  explorer until its next restart, with no effect.
+- `install` copies `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
+  `SoundIconHiderGui.exe` and `SoundIconHiderPayload.dll` to
+  `%LOCALAPPDATA%\Programs\SoundIconHider` (no elevation), creates the
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SoundIconHider.lnk`
+  shortcut to the installed UI and points the Run value to the installed
+  agent, without starting or closing the running application; `uninstall`
+  disables masking and removes autostart and the shortcut. If an installed
+  file is in use (for example the UI started from the installed folder), the
+  command reports an incomplete uninstall and asks to close the application
+  then delete the folder. Registry settings and logs are kept.
 - The graphical interface does not enable logs when opened: it keeps the
   existing `Log` setting (use `log on|off` to change it) and calls
   `SoundIconHider.exe on --log` / `off` (enabling from the UI therefore turns
@@ -77,8 +116,8 @@ feature must keep this GUI/CLI parity:
   stopping the running agent; its choice is preserved across `on`/`off`. When
   disabled, the icon stays hidden for the current session but will no longer
   be hidden automatically at the next sign-in until the agent is started
-  again. Changes made from the CLI (`autostart`, `log`, `theme`, `lang`) are
-  reflected live in an open UI.
+  again. Changes made from the CLI (`autostart`, `icons`, `notify`, `theme`,
+  `lang`) are reflected live in an open UI.
 
 ### Diagnostic logs
 
@@ -87,12 +126,17 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
 
 - `%LOCALAPPDATA%\SoundIconHider\agent.log`
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
-- `HKCU\Software\SoundIconHider`: `Enabled`, `Log`, `HookPid`, `HookEarly`,
-  `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
-  `GuiWidth`, `GuiHeight`, `GuiTheme`, `Lang`.
+- `HKCU\Software\SoundIconHider`: `Enabled`, `HideIcons`, `Notify`, `Log`,
+  `HookPid`, `HookEarly`, `AppliedPid`, `Kick`, `LastInjectStep`,
+  `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`, `GuiTheme`,
+  `Lang`.
 
 Logs are capped at ~2 MiB (the previous file is rotated to `.old`) and the UI
-only reads their tail (last 250 lines).
+only reads their tail (last 250 lines). In the UI, the underlined
+`Agent (agent.log)` and `Payload (payload.log)` headings are clickable (opens
+Explorer with the file selected); the trash button at the top of the Logs card
+clears the application logs after confirmation (same files as
+`log clear --yes`).
 
 ## How it works
 
@@ -100,29 +144,36 @@ only reads their tail (last 250 lines).
    `explorer.exe` process owning `Shell_TrayWnd` and injects
    `SoundIconHiderPayload.dll` into it (`OpenProcess` + `CreateRemoteThread` +
    `LoadLibraryW`, same user).
-2. The payload installs a `MinHook` hook on the
-   `winrt::SystemTray::implementation::IconView::IconView(void)` constructor of
-   `SystemTray.dll` (fixed address in the target version). On each `Loaded`
-   event of a taskbar `IconView`, it reads the `TextBlock` (`InnerTextBlock`)
-   glyph: if it is a Volume glyph (U+E74F, U+E992–E995, U+EA85, U+EBC5) and the
-   setting is enabled, it hides the content and recomputes the
-   `ControlCenterButton` panel layout (WrapGrid or StackPanel) so Network and
-   Battery move back without a gap.
+2. The payload automatically detects the
+   `winrt::SystemTray::implementation::IconView::IconView(void)` constructor in
+   `SystemTray.dll` by scanning executable sections for its 30-byte signature
+   (no hard-coded address or build timestamp). It installs a `MinHook` hook on
+   it. On each `Loaded` event of a taskbar `IconView`, it identifies the icon
+   type: `SystemTray.BatteryIconContent` for Battery, otherwise the
+   `TextBlock` (`InnerTextBlock`) glyph for Volume, Network or Battery (glyph
+   lists from the Windhawk mod). If the icon is selected and the setting is
+   enabled, it hides its content (`Collapsed`, `IsEnabled=false`) and
+   recomputes the `ControlCenterButton` panel layout (WrapGrid or StackPanel).
+   The payload remembers per icon whether it hid it itself (`hiddenByUs`) so
+   it only restores icons it changed and does not reveal an icon Windows was
+   already hiding.
 3. `SystemTray.dll` loads about 2 s after explorer starts. If the payload is
    injected after `SystemTray.dll` has loaded, existing icons miss the hook:
    the payload reports it (`HookEarly=0`) and the agent then restarts explorer
-   once so it can inject early (`HookEarly=1`), only when explorer has just
-   started (less than 2 minutes ago); otherwise it logs a warning and asks to
-   restart explorer manually so open windows are not closed. This is the
-   typical sign-in case: the icon is hidden ~4–5 s after sign-in, with a brief
-   explorer restart.
+   up to two times so it can inject early (`HookEarly=1`), only when explorer
+   has just started (less than 2 minutes ago); otherwise it logs a warning,
+   shows a failure notification (if `Notify=1`) and asks to restart explorer
+   manually so open windows are not closed. This is the typical sign-in case:
+   icons are hidden ~4–5 s after sign-in, with a brief explorer restart.
 4. The agent automatically re-injects into any new explorer instance (manual
-   taskbar restart, etc.) and checks via `AppliedPid` that the icon is actually
-   handled.
+   taskbar restart, etc.) and checks via `AppliedPid` that the setting is
+   actually handled; after two ineffective restarts or a denied restart
+   (explorer running too long), it gives up and raises the failure notification
+   (system balloon via `Shell_NotifyIcon`, no elevation).
 
-Masking only affects the notification area icon. The volume slider in the
-Quick Settings flyout and third-party icons (for example EarTrumpet) are not
-modified.
+Masking only affects the selected notification area system icons. The volume
+slider in the Quick Settings flyout and third-party icons (for example
+EarTrumpet) are not modified.
 
 ## Building
 
@@ -157,19 +208,19 @@ Stop-Process -Name explorer -Force   # or sign out
 
 ## Compatibility
 
-Targeted constants (verified in `src\payload\SoundIconHiderPayload.cpp`):
+Targeted `SystemTray.dll` (verified in `src\payload\SoundIconHiderPayload.cpp`):
 
 | Item | Value |
 |---|---|
-| `SystemTray.dll` | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray.dll`, version 2610.23000.0 (Windows 11 26H2, build 26300.10253) |
-| PE `TimeDateStamp` | `0x6ADBF8AA` |
-| `SizeOfImage` | `0x204000` |
-| `IconView::IconView(void)` constructor RVA | `0x3AE28` |
-| Expected prologue | `48 89 5C 24 10 48 89 74 24 18 55 57 41 54` |
+| Module | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\SystemTray.dll`, version 2610.23000.0 (Windows 11 26H2, build 26300.10253) |
+| Detection | 30-byte signature of the `IconView::IconView(void)` constructor scanned in executable sections; must be **unique** |
+| Signature | `48 89 5C 24 10 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D 6C 24 C9 48 81 EC 90 00 00 00` |
+| RVA observed on this build | `0x3AE28` (logged when installing the hook, not hard-coded) |
 
-If `SystemTray.dll` does not match exactly (Windows update, another build),
-the hook **refuses to install** (no crash) and the icon stays visible. To
-update:
+If `SystemTray.dll` does not contain exactly one occurrence of the signature
+(Windows update, another build), the hook **refuses to install** (no crash),
+logs the number of matches, the module `TimeDateStamp` and size, and icons are
+not hidden. To update:
 
 1. Fetch the public symbols of `SystemTray.dll` from the Microsoft symbol
    server (the PDB contains the private symbol
@@ -177,11 +228,10 @@ update:
    identifier/age are in the PE debug directory, e.g. with
    `dumpbin /headers`).
 2. Resolve the symbol address (DbgHelp `SymLoadModuleExW` +
-   `SymEnumSymbolsW`), derive the RVA, then read `TimeDateStamp`,
-   `SizeOfImage` and the 14 prologue bytes with `dumpbin /headers` and
-   `dumpbin /disasm /range:...`.
-3. Update `kExpectedTimeDateStamp`, `kExpectedSizeOfImage`,
-   `kIconViewCtorRva` and `kExpectedPrologue` in the payload, then rebuild.
+   `SymEnumSymbolsW`), derive the RVA, then extract the first bytes of the
+   constructor (prologue + stack frame) with `dumpbin /disasm /range:...`.
+3. Update `kCtorSignature` in the payload (checking it remains unique in
+   `.text`), then rebuild.
 
 Known limitations:
 
@@ -195,6 +245,19 @@ Known limitations:
   (under the loader lock): registry/log writes are deferred outside that lock,
   but MinHook installation itself keeps a very rare residual risk of stalling
   explorer startup.
+- Automatic detection relies on the exact constructor signature of a given
+  `SystemTray.dll` version: a Windows update usually changes the binary and
+  requires updating `kCtorSignature`.
+- Network/Battery identification relies on the Segoe Fluent glyphs listed by
+  the Windhawk mod; an unknown glyph on an icon already hidden by the payload
+  stays hidden while `Enabled=1` and is restored on `off`.
+- The failure notification uses a system balloon (`Shell_NotifyIcon`): its
+  display depends on Windows settings (notifications, Do Not Disturb); the
+  failure path and its log were verified, the visual balloon was not checked
+  with Do Not Disturb enabled.
+- Logs can be cleared from the UI or with `log clear --yes` while the
+  agent/payload are running (rotation and new writes recreate the file); a
+  temporarily locked file shows an error message.
 - The automated check `tools\check_volume_icon.ps1` uses UI Automation (the
   localised accessible name of the system button — FR/EN/DE/ES/IT/PT/PL/RU/
   JA/KO, overridable with `-NamePattern`; exit code 3 “unsupported language”
@@ -202,11 +265,11 @@ Known limitations:
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
-- CLI smoke test: `powershell -File tools\smoke_test.ps1` (backs up and
-  restores `Log`, `GuiTheme`, `Lang` and the Run value; does not touch
-  `Enabled`); log classifier and log tail reader self-tests:
-  `build\test_log_classifier.exe` and `build\test_log_io.exe`; all are also run
-  by GitHub Actions (`.github\workflows\build.yml`).
+- CLI smoke test: `powershell -File tools\smoke_test.ps1` (45 checks; backs up
+  and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify` and the Run
+  value; does not touch `Enabled` or logs); log classifier and log tail reader
+  self-tests: `build\test_log_classifier.exe` and `build\test_log_io.exe`; all
+  are also run by GitHub Actions (`.github\workflows\build.yml`).
 
 ## Files
 
@@ -214,7 +277,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.0.0)
+src\common\Version.h                  shared version (1.1.0)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)
@@ -241,9 +304,9 @@ This project builds on third-party work and projects:
 
 - **m417z** for the Windhawk mod **“Taskbar tray system icon tweaks”**
   ([ramensoftware/windhawk-mods](https://github.com/ramensoftware/windhawk-mods),
-  GPL-3.0): Volume glyph list, `ControlCenterButton` panel layout logic
-  (WrapGrid/StackPanel) and the `IconView::IconView(void)` constructor hook
-  approach.
+  GPL-3.0): Volume, Network and Battery glyph lists, `ControlCenterButton`
+  panel layout logic (WrapGrid/StackPanel) and the `IconView::IconView(void)`
+  constructor hook approach.
 - **Windhawk** ([ramensoftware/windhawk](https://github.com/ramensoftware/windhawk)),
   the Windows modding platform for which that mod was designed and which
   served as a reference.

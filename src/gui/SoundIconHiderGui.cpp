@@ -6,6 +6,8 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <windowsx.h>
 #include <gdiplus.h>
 #include <richedit.h>
 
@@ -23,6 +25,7 @@
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace {
 
@@ -50,10 +53,22 @@ constexpr int kIdThemeDark = 107;
 constexpr int kIdLangAuto = 108;
 constexpr int kIdLangFr = 109;
 constexpr int kIdLangEn = 110;
+constexpr int kIdIconVolume = 111;
+constexpr int kIdIconNetwork = 112;
+constexpr int kIdIconBattery = 113;
+constexpr int kIdAbout = 114;
+constexpr int kIdInstall = 115;
+constexpr int kIdLogClear = 116;
+constexpr int kIdNotify = 117;
+constexpr DWORD kIconVolume = 1;
+constexpr DWORD kIconNetwork = 2;
+constexpr DWORD kIconBattery = 4;
+constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/SoundIconHider";
+constexpr wchar_t kAboutClass[] = L"SoundIconHiderAbout";
 constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 440;
-constexpr int kMinHeight = 700;
-constexpr int kDefaultHeight = 780;
+constexpr int kMinHeight = 740;
+constexpr int kDefaultHeight = 840;
 
 constexpr wchar_t kPersonalizeKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -110,6 +125,13 @@ struct App {
     HWND langAuto = nullptr;
     HWND langFr = nullptr;
     HWND langEn = nullptr;
+    HWND iconVolume = nullptr;
+    HWND iconNetwork = nullptr;
+    HWND iconBattery = nullptr;
+    HWND notify = nullptr;
+    HWND about = nullptr;
+    HWND install = nullptr;
+    HWND logClear = nullptr;
     HWND logAgent = nullptr;
     HWND logPayload = nullptr;
     HFONT fontCardTitle = nullptr;
@@ -134,8 +156,12 @@ struct App {
     int dpi = 96;
     bool enabled = false;
     bool autostartWanted = false;
+    bool notifyWanted = true;
+    DWORD hideIcons = 1;
     bool minimized = false;
     unsigned minimizedTicks = 0;
+    RECT logAgentHit{};
+    RECT logPayloadHit{};
     std::wstring lastAgentLog;
     std::wstring lastPayloadLog;
     std::wstring agentLogText;
@@ -152,14 +178,37 @@ struct App {
 };
 
 App g;
+HWND g_aboutWindow = nullptr;
+RECT g_aboutLink{};
+RECT g_aboutClose{};
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return sih::Tr(g.lang, fr, en);
 }
 
 std::wstring WindowTitle() {
-    return std::wstring(L"SoundIconHider ") + SIH_VERSION_WSTRING +
-           T(L" — icône Volume", L" — Volume icon");
+    return std::wstring(L"SoundIconHider") +
+           T(L" — icônes système", L" — system icons");
+}
+
+std::wstring IconNames(DWORD bits) {
+    std::wstring text;
+    auto add = [&text](const wchar_t* name) {
+        if (!text.empty()) {
+            text += L", ";
+        }
+        text += name;
+    };
+    if (bits & kIconVolume) {
+        add(T(L"Volume", L"Volume"));
+    }
+    if (bits & kIconNetwork) {
+        add(T(L"Réseau", L"Network"));
+    }
+    if (bits & kIconBattery) {
+        add(T(L"Batterie", L"Battery"));
+    }
+    return text.empty() ? std::wstring(T(L"Aucune icône", L"No icons")) : text;
 }
 
 struct LayoutRects {
@@ -167,6 +216,8 @@ struct LayoutRects {
     RECT autoStart{};
     RECT theme{};
     RECT lang{};
+    RECT icons{};
+    RECT notify{};
     RECT status{};
     RECT logs{};
     RECT toggleButton{};
@@ -177,6 +228,14 @@ struct LayoutRects {
     RECT langAutoButton{};
     RECT langFrButton{};
     RECT langEnButton{};
+    RECT iconVolumeButton{};
+    RECT iconNetworkButton{};
+    RECT iconBatteryButton{};
+    RECT notifyButton{};
+    RECT aboutButton{};
+    RECT installButton{};
+    RECT footer{};
+    RECT logClearButton{};
     RECT logAgentLabel{};
     RECT logAgent{};
     RECT logPayloadLabel{};
@@ -231,6 +290,21 @@ std::wstring ModuleDir() {
 
 std::wstring ModulePath(const wchar_t* name) {
     return ModuleDir() + name;
+}
+
+std::wstring InstallDir() {
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
+        return L"";
+    }
+    return std::wstring(base) + L"\\Programs\\SoundIconHider";
+}
+
+bool IsInstalled() {
+    const std::wstring dir = InstallDir();
+    return !dir.empty() &&
+           GetFileAttributesW((dir + L"\\SoundIconHiderAgent.exe").c_str()) !=
+               INVALID_FILE_ATTRIBUTES;
 }
 
 DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
@@ -499,14 +573,14 @@ bool LaunchCli(const std::wstring& exe, const wchar_t* args,
                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != FALSE;
 }
 
-bool RunCliWait(const wchar_t* args) {
+int RunCliWaitCode(const wchar_t* args) {
     const std::wstring exe = ModulePath(L"SoundIconHider.exe");
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return false;
+        return -1;
     }
     PROCESS_INFORMATION pi{};
     if (!LaunchCli(exe, args, pi)) {
-        return false;
+        return -1;
     }
     CloseHandle(pi.hThread);
     const DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
@@ -515,7 +589,11 @@ bool RunCliWait(const wchar_t* args) {
         GetExitCodeProcess(pi.hProcess, &code);
     }
     CloseHandle(pi.hProcess);
-    return wait == WAIT_OBJECT_0 && code == 0;
+    return wait == WAIT_OBJECT_0 ? static_cast<int>(code) : -1;
+}
+
+bool RunCliWait(const wchar_t* args) {
+    return RunCliWaitCode(args) == 0;
 }
 
 bool SetAutostart(bool enable) {
@@ -546,6 +624,53 @@ std::wstring LogDir() {
         return L"";
     }
     return std::wstring(base) + L"\\SoundIconHider";
+}
+
+bool ClearLogs() {
+    const std::wstring dir = LogDir();
+    if (dir.empty()) {
+        return false;
+    }
+    const wchar_t* files[] = {L"agent.log", L"payload.log", L"agent.log.old",
+                              L"payload.log.old"};
+    bool failed = false;
+    for (const wchar_t* name : files) {
+        const std::wstring path = dir + L"\\" + name;
+        bool deleted = false;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            if (DeleteFileW(path.c_str())) {
+                deleted = true;
+                break;
+            }
+            const DWORD err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+                deleted = true;
+                break;
+            }
+            Sleep(30);
+        }
+        if (!deleted) {
+            failed = true;
+        }
+    }
+    return !failed;
+}
+
+void OpenLogInExplorer(const wchar_t* fileName) {
+    const std::wstring dir = LogDir();
+    if (dir.empty()) {
+        return;
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring full = dir + L"\\" + fileName;
+    if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr,
+                      SW_SHOWNORMAL);
+    } else {
+        std::wstring params = L"/select,\"" + full + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr,
+                      SW_SHOWNORMAL);
+    }
 }
 
 std::wstring BuildLogBody(const std::wstring& path) {
@@ -798,6 +923,88 @@ void DrawThemeSegment(HDC dc, const RECT& rc, const wchar_t* text,
     SelectObject(dc, old);
 }
 
+void DrawActionButton(HDC dc, const RECT& rc, const wchar_t* text, bool accent,
+                      bool focus, bool disabled) {
+    Graphics graphics(dc);
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    SolidBrush card(GdiColor(g.theme.card));
+    graphics.FillRectangle(&card, rc.left, rc.top, rc.right - rc.left,
+                           rc.bottom - rc.top);
+    if (rc.right <= rc.left || rc.bottom <= rc.top) {
+        return;
+    }
+    GraphicsPath path;
+    AddRoundRect(path, static_cast<REAL>(rc.left) + 0.5f,
+                 static_cast<REAL>(rc.top) + 0.5f,
+                 static_cast<REAL>(rc.right - rc.left - 1),
+                 static_cast<REAL>(rc.bottom - rc.top - 1),
+                 static_cast<REAL>(Px(6)));
+    COLORREF fillColor = accent ? g.theme.accent : g.theme.card;
+    COLORREF textColor = accent ? g.theme.onAccent : g.theme.text;
+    if (disabled) {
+        fillColor = MixColor(fillColor, g.theme.card, 55);
+        textColor = g.theme.muted;
+    }
+    {
+        SolidBrush fill(GdiColor(fillColor));
+        graphics.FillPath(&fill, &path);
+    }
+    if (!accent || disabled) {
+        Pen border(GdiColor(g.theme.border), 1.0f);
+        graphics.DrawPath(&border, &path);
+    }
+    if (focus) {
+        Pen ring(GdiColor(accent ? g.theme.onAccent : g.theme.accent), 1.5f);
+        graphics.DrawPath(&ring, &path);
+    }
+    HGDIOBJ old = SelectObject(dc, g.fontLogTitle);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, disabled ? textColor : textColor);
+    RECT tr = rc;
+    DrawTextW(dc, text, -1, &tr,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+
+void DrawTrashIcon(HDC dc, const RECT& rc, bool focus) {
+    Graphics graphics(dc);
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    SolidBrush card(GdiColor(g.theme.card));
+    graphics.FillRectangle(&card, rc.left, rc.top, rc.right - rc.left,
+                           rc.bottom - rc.top);
+    if (rc.right <= rc.left || rc.bottom <= rc.top) {
+        return;
+    }
+    GraphicsPath path;
+    AddRoundRect(path, static_cast<REAL>(rc.left) + 0.5f,
+                 static_cast<REAL>(rc.top) + 0.5f,
+                 static_cast<REAL>(rc.right - rc.left - 1),
+                 static_cast<REAL>(rc.bottom - rc.top - 1),
+                 static_cast<REAL>(Px(6)));
+    Pen border(GdiColor(focus ? g.theme.accent : g.theme.border),
+               focus ? 1.5f : 1.0f);
+    graphics.DrawPath(&border, &path);
+
+    const REAL cx = (rc.left + rc.right) / 2.0f;
+    const REAL cy = (rc.top + rc.bottom) / 2.0f;
+    const REAL w = static_cast<REAL>(Px(14));
+    const REAL h = static_cast<REAL>(Px(15));
+    const REAL left = cx - w / 2;
+    const REAL top = cy - h / 2;
+    Pen pen(GdiColor(g.theme.muted), static_cast<REAL>(Px(1)) + 0.5f);
+    graphics.DrawLine(&pen, left - 1, top + 4, left + w + 1, top + 4);
+    graphics.DrawLine(&pen, cx - 3, top + 1, cx + 3, top + 1);
+    graphics.DrawLine(&pen, cx - 2, top + 1, cx - 2, top + 4);
+    graphics.DrawLine(&pen, cx + 2, top + 1, cx + 2, top + 4);
+    graphics.DrawLine(&pen, left + 2, top + 4, left + 3, top + h);
+    graphics.DrawLine(&pen, left + w - 2, top + 4, left + w - 3, top + h);
+    graphics.DrawLine(&pen, left + 3, top + h, left + w - 3, top + h);
+    graphics.DrawLine(&pen, cx - 2, top + 7, cx - 2, top + h - 3);
+    graphics.DrawLine(&pen, cx + 2, top + 7, cx + 2, top + h - 3);
+}
+
 void DrawLabel(HDC dc, const std::wstring& text, const RECT& rect, HFONT font,
                COLORREF color, UINT flags) {
     HGDIOBJ old = SelectObject(dc, font);
@@ -824,12 +1031,22 @@ LayoutRects ComputeLayout(int width, int height) {
     y = layout.theme.bottom + gap;
     layout.lang = {margin, y, margin + cardW, y + Px(62)};
     y = layout.lang.bottom + gap;
+    layout.icons = {margin, y, margin + cardW, y + Px(62)};
+    y = layout.icons.bottom + gap;
+    layout.notify = {margin, y, margin + cardW, y + Px(62)};
+    y = layout.notify.bottom + gap;
     layout.status = {margin, y, margin + cardW, y + Px(100)};
     y = layout.status.bottom + gap;
-    layout.logs = {margin, y, margin + cardW, height - margin};
-    if (layout.logs.bottom < layout.logs.top + Px(160)) {
-        layout.logs.bottom = layout.logs.top + Px(160);
+    const int footerTop = height - margin - Px(22);
+    layout.footer = {margin, footerTop, margin + cardW, footerTop + Px(22)};
+    layout.logs = {margin, y, margin + cardW, footerTop - gap};
+    if (layout.logs.bottom < layout.logs.top + Px(120)) {
+        layout.logs.bottom = layout.logs.top + Px(120);
     }
+    layout.aboutButton = {margin, footerTop, margin + Px(76),
+                          footerTop + Px(22)};
+    layout.installButton = {layout.footer.right - Px(86), footerTop,
+                            layout.footer.right, footerTop + Px(22)};
 
     const int buttonW = Px(48);
     const int buttonH = Px(32);
@@ -875,6 +1092,35 @@ LayoutRects ComputeLayout(int width, int height) {
                            langSegTop + langSegH};
     layout.langEnButton = {langSegLeft + 2 * (langSegW + langSegGap), langSegTop,
                            langSegLeft + langSegTotal, langSegTop + langSegH};
+
+    const int iconSegW = Px(64);
+    const int iconSegH = Px(28);
+    const int iconSegGap = Px(4);
+    const int iconSegTotal = 3 * iconSegW + 2 * iconSegGap;
+    const int iconSegLeft = layout.icons.right - Px(10) - iconSegTotal;
+    const int iconSegTop =
+        layout.icons.top + ((layout.icons.bottom - layout.icons.top) - iconSegH) / 2;
+    layout.iconVolumeButton = {iconSegLeft, iconSegTop,
+                               iconSegLeft + iconSegW, iconSegTop + iconSegH};
+    layout.iconNetworkButton = {iconSegLeft + iconSegW + iconSegGap, iconSegTop,
+                                iconSegLeft + 2 * iconSegW + iconSegGap,
+                                iconSegTop + iconSegH};
+    layout.iconBatteryButton = {iconSegLeft + 2 * (iconSegW + iconSegGap),
+                                iconSegTop, iconSegLeft + iconSegTotal,
+                                iconSegTop + iconSegH};
+
+    layout.notifyButton = {
+        layout.notify.right - Px(10) - buttonW,
+        layout.notify.top +
+            (layout.notify.bottom - layout.notify.top - buttonH) / 2,
+        layout.notify.right - Px(10),
+        layout.notify.top +
+            (layout.notify.bottom - layout.notify.top - buttonH) / 2 +
+            buttonH};
+
+    layout.logClearButton = {layout.logs.right - Px(10) - Px(26),
+                             layout.logs.top + Px(7), layout.logs.right - Px(10),
+                             layout.logs.top + Px(29)};
 
     const int innerLeft = layout.logs.left + Px(10);
     const int innerRight = layout.logs.right - Px(10);
@@ -924,6 +1170,8 @@ void PaintWindow(HWND hwnd) {
         DrawCard(graphics, layout.autoStart);
         DrawCard(graphics, layout.theme);
         DrawCard(graphics, layout.lang);
+        DrawCard(graphics, layout.icons);
+        DrawCard(graphics, layout.notify);
         DrawCard(graphics, layout.status);
         DrawCard(graphics, layout.logs);
     }
@@ -934,17 +1182,18 @@ void PaintWindow(HWND hwnd) {
     const int mainTextRight = layout.toggleButton.left - Px(8);
     RECT r = {contentLeft, layout.main.top + Px(14), mainTextRight,
          layout.main.top + Px(40)};
-    DrawLabel(mem, T(L"Masquer l'icône Volume", L"Hide the Volume icon"), r,
+    DrawLabel(mem, T(L"Masquer les icônes système", L"Hide system icons"), r,
               g.fontCardTitle, g.theme.text, leftEllipsis);
     const wchar_t* subtitle =
-        T(L"L'icône est actuellement visible.", L"The icon is currently visible.");
+        T(L"Les icônes sélectionnées sont visibles.",
+          L"The selected icons are visible.");
     COLORREF subtitleColor = g.theme.muted;
     if (g.child) {
         subtitle = T(L"Opération en cours…", L"Operation in progress…");
         subtitleColor = g.theme.accent;
-    } else if (status.masked()) {
-        subtitle =
-            T(L"L'icône est actuellement masquée.", L"The icon is currently hidden.");
+    } else if (status.masked() && g.hideIcons != 0) {
+        subtitle = T(L"Les icônes sélectionnées sont masquées.",
+                     L"The selected icons are hidden.");
     } else if (status.enabled) {
         subtitle = T(L"En attente de l'agent…", L"Waiting for the agent…");
     }
@@ -992,6 +1241,27 @@ void PaintWindow(HWND hwnd) {
          layout.lang.top + Px(54)};
     DrawLabel(mem, langSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
 
+    const int iconsTextRight = layout.iconVolumeButton.left - Px(8);
+    r = {contentLeft, layout.icons.top + Px(10), iconsTextRight,
+         layout.icons.top + Px(34)};
+    DrawLabel(mem, T(L"Icônes système", L"System icons"), r, g.fontCardTitle,
+              g.theme.text, leftEllipsis);
+    r = {contentLeft, layout.icons.top + Px(34), iconsTextRight,
+         layout.icons.top + Px(54)};
+    DrawLabel(mem, IconNames(g.hideIcons), r, g.fontSmall, g.theme.muted,
+              leftEllipsis);
+
+    const int notifyTextRight = layout.notifyButton.left - Px(8);
+    r = {contentLeft, layout.notify.top + Px(10), notifyTextRight,
+         layout.notify.top + Px(34)};
+    DrawLabel(mem, T(L"Notification d'échec", L"Failure notification"), r,
+              g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, layout.notify.top + Px(34), notifyTextRight,
+         layout.notify.top + Px(54)};
+    DrawLabel(mem, T(L"Avertit si le masquage échoue.",
+                     L"Alerts if masking fails."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
+
     // Carte État : grille de 3 colonnes x 2 lignes.
     const int sx = layout.status.left + Px(12);
     const int rightEdge = layout.status.right - Px(12);
@@ -1022,9 +1292,10 @@ void PaintWindow(HWND hwnd) {
          g.theme.text},
         {L"Explorer", pidText, g.theme.text},
         {L"Payload", hookText, g.theme.text},
-        {T(L"Icône Volume", L"Volume icon"),
-         status.masked() ? T(L"Masquée", L"Hidden") : T(L"Visible", L"Visible"),
-         status.masked() ? g.theme.green : g.theme.muted},
+        {T(L"Icônes", L"Icons"),
+         status.masked() && g.hideIcons != 0 ? T(L"Masquées", L"Hidden")
+                                             : T(L"Visibles", L"Visible"),
+         status.masked() && g.hideIcons != 0 ? g.theme.green : g.theme.muted},
         {T(L"Démarrage auto", L"Autostart"),
          g.autostartWanted ? T(L"Activé", L"Enabled")
                            : T(L"Désactivé", L"Disabled"),
@@ -1044,21 +1315,26 @@ void PaintWindow(HWND hwnd) {
     }
 
     r = {layout.logs.left + Px(12), layout.logs.top + Px(8),
-         layout.logs.right - Px(12), layout.logs.top + Px(32)};
+         layout.logClearButton.left - Px(8), layout.logs.top + Px(32)};
     DrawLabel(mem, T(L"Journaux", L"Logs"), r, g.fontCardTitle, g.theme.text,
               leftEllipsis);
     if (ReadDword(L"Log") == 0) {
         RECT right = {layout.logs.left + Px(120), layout.logs.top + Px(8),
-                      layout.logs.right - Px(12), layout.logs.top + Px(32)};
+                      layout.logClearButton.left - Px(8),
+                      layout.logs.top + Px(32)};
         DrawLabel(mem, T(L"Journaux désactivés (Log=0)", L"Logs disabled (Log=0)"),
                   right, g.fontSmall, g.theme.muted,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    } else {
-        RECT right = {layout.logs.left + Px(120), layout.logs.top + Px(8),
-                      layout.logs.right - Px(12), layout.logs.top + Px(32)};
-        DrawLabel(mem, L"v" SIH_VERSION_WSTRING, right, g.fontSmall,
+    }
+
+    // Numéro de version centré en pied de fenêtre.
+    {
+        RECT versionRect = {layout.aboutButton.right + Px(4), layout.footer.top,
+                            layout.installButton.left - Px(4),
+                            layout.footer.bottom};
+        DrawLabel(mem, L"v" SIH_VERSION_WSTRING, versionRect, g.fontSmall,
                   g.theme.muted,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     {
@@ -1078,14 +1354,30 @@ void PaintWindow(HWND hwnd) {
                              static_cast<REAL>(dot), static_cast<REAL>(dot));
     }
     const int logTextX = layout.logAgentLabel.left + Px(12);
-    r = {logTextX, layout.logAgentLabel.top, layout.logAgentLabel.right,
-         layout.logAgentLabel.bottom};
-    DrawLabel(mem, L"Agent (agent.log)", r, g.fontLogTitle, g.theme.agent,
-              leftEllipsis);
-    r = {logTextX, layout.logPayloadLabel.top, layout.logPayloadLabel.right,
-         layout.logPayloadLabel.bottom};
-    DrawLabel(mem, L"Payload (payload.log)", r, g.fontLogTitle,
-              g.theme.payload, leftEllipsis);
+    auto drawLogTitle = [&](const wchar_t* title, const RECT& label,
+                            COLORREF color, RECT& hit) {
+        HGDIOBJ oldFont = SelectObject(mem, g.fontLogTitle);
+        RECT calc = {0, 0, 0, 0};
+        DrawTextW(mem, title, -1, &calc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem, oldFont);
+        const int textW = calc.right - calc.left;
+        RECT textRect = {logTextX, label.top, logTextX + textW, label.bottom};
+        hit = {logTextX, label.top - Px(2), logTextX + textW,
+               label.bottom + Px(2)};
+        DrawLabel(mem, title, textRect, g.fontLogTitle, color,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        const int lineY = (label.top + label.bottom) / 2 + Px(8);
+        HPEN pen = CreatePen(PS_SOLID, 1, color);
+        HGDIOBJ oldPen = SelectObject(mem, pen);
+        MoveToEx(mem, logTextX, lineY, nullptr);
+        LineTo(mem, logTextX + textW, lineY);
+        SelectObject(mem, oldPen);
+        DeleteObject(pen);
+    };
+    drawLogTitle(L"Agent (agent.log)", layout.logAgentLabel, g.theme.agent,
+                 g.logAgentHit);
+    drawLogTitle(L"Payload (payload.log)", layout.logPayloadLabel,
+                 g.theme.payload, g.logPayloadHit);
 
     BitBlt(dc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBitmap);
@@ -1122,15 +1414,27 @@ void Refresh() {
             InvalidateRect(g.autostart, nullptr, TRUE);
             InvalidateRect(g.window, nullptr, FALSE);
         }
+        const bool notify = ReadDword(L"Notify", 1) != 0;
+        if (notify != g.notifyWanted) {
+            g.notifyWanted = notify;
+            InvalidateRect(g.notify, nullptr, TRUE);
+        }
+        const DWORD icons = ReadDword(L"HideIcons", 1) & 7;
+        if (icons != g.hideIcons) {
+            g.hideIcons = icons;
+            for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
+                if (button) {
+                    InvalidateRect(button, nullptr, TRUE);
+                }
+            }
+        }
     }
 
     SetButtonText(
         g.toggle,
         status.enabled
-            ? T(L"Masquer l'icône Volume (activé)",
-                L"Hide the Volume icon (enabled)")
-            : T(L"Masquer l'icône Volume (désactivé)",
-                L"Hide the Volume icon (disabled)"));
+            ? T(L"Masquer les icônes (activé)", L"Hide icons (enabled)")
+            : T(L"Masquer les icônes (désactivé)", L"Hide icons (disabled)"));
     SetButtonText(
         g.autostart,
         g.autostartWanted
@@ -1144,6 +1448,21 @@ void Refresh() {
     SetButtonText(g.langAuto, T(L"Auto", L"Auto"));
     SetButtonText(g.langFr, T(L"Français", L"French"));
     SetButtonText(g.langEn, T(L"Anglais", L"English"));
+    SetButtonText(g.iconVolume, T(L"Volume", L"Volume"));
+    SetButtonText(g.iconNetwork, T(L"Réseau", L"Network"));
+    SetButtonText(g.iconBattery, T(L"Batterie", L"Battery"));
+    SetButtonText(g.notify,
+                  g.notifyWanted
+                      ? T(L"Notification d'échec (activée)",
+                          L"Failure notification (enabled)")
+                      : T(L"Notification d'échec (désactivée)",
+                          L"Failure notification (disabled)"));
+    SetButtonText(g.about, T(L"À propos", L"About"));
+    SetButtonText(g.install,
+                  IsInstalled() ? T(L"Désinstaller", L"Uninstall")
+                                : T(L"Installer", L"Install"));
+    SetButtonText(g.logClear,
+                  T(L"Vider les journaux", L"Clear logs"));
 
     if (g.enabled != (status.enabled != 0)) {
         g.enabled = status.enabled != 0;
@@ -1151,10 +1470,10 @@ void Refresh() {
     }
 
     wchar_t keyBuf[256];
-    _snwprintf_s(keyBuf, _TRUNCATE, L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu",
+    _snwprintf_s(keyBuf, _TRUNCATE, L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu|%lu|%d",
                  status.enabled, status.pid, status.applied, status.hookPid,
                  status.hookEarly, status.agent ? 1 : 0, g.child ? 1 : 0,
-                 ReadDword(L"Log"));
+                 ReadDword(L"Log"), g.hideIcons, g.notifyWanted ? 1 : 0);
     std::wstring key = keyBuf;
     if (key != g.lastStatusKey) {
         g.lastStatusKey = key;
@@ -1184,6 +1503,17 @@ void Refresh() {
            g.theme.payloadBg);
 }
 
+void InvalidateAllButtons() {
+    for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
+                        g.themeDark, g.langAuto, g.langFr, g.langEn,
+                        g.iconVolume, g.iconNetwork, g.iconBattery, g.notify,
+                        g.about, g.install, g.logClear}) {
+        if (button) {
+            InvalidateRect(button, nullptr, TRUE);
+        }
+    }
+}
+
 void RefreshTheme() {
     if (!ComputeTheme() || !g.window) {
         return;
@@ -1203,14 +1533,7 @@ void RefreshTheme() {
     g.lastAgentLog.clear();
     g.lastPayloadLog.clear();
     InvalidateRect(g.window, nullptr, TRUE);
-    InvalidateRect(g.toggle, nullptr, TRUE);
-    InvalidateRect(g.autostart, nullptr, TRUE);
-    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark, g.langAuto,
-                        g.langFr, g.langEn}) {
-        if (button) {
-            InvalidateRect(button, nullptr, TRUE);
-        }
-    }
+    InvalidateAllButtons();
 }
 
 void RefreshLanguage() {
@@ -1224,12 +1547,7 @@ void RefreshLanguage() {
     g.lastAgentLog.clear();
     g.lastPayloadLog.clear();
     InvalidateRect(g.window, nullptr, TRUE);
-    for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
-                        g.themeDark, g.langAuto, g.langFr, g.langEn}) {
-        if (button) {
-            InvalidateRect(button, nullptr, TRUE);
-        }
-    }
+    InvalidateAllButtons();
 }
 
 void RunCli(const wchar_t* args) {
@@ -1297,21 +1615,29 @@ void OnTimer() {
 void Layout(int width, int height) {
     if (!g.logAgent || !g.logPayload || !g.toggle || !g.autostart ||
         !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
-        !g.langFr || !g.langEn) {
+        !g.langFr || !g.langEn || !g.iconVolume || !g.iconNetwork ||
+        !g.iconBattery || !g.notify || !g.about || !g.install || !g.logClear) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
-    const HWND controls[10] = {g.toggle,      g.autostart,    g.themeAuto,
-                               g.themeLight,  g.themeDark,    g.langAuto,
-                               g.langFr,      g.langEn,       g.logAgent,
-                               g.logPayload};
-    const RECT rects[10] = {layout.toggleButton,     layout.autoButton,
-                            layout.themeAutoButton,  layout.themeLightButton,
-                            layout.themeDarkButton,  layout.langAutoButton,
-                            layout.langFrButton,     layout.langEnButton,
-                            layout.logAgent,         layout.logPayload};
-    HDWP hdwp = BeginDeferWindowPos(10);
-    for (int i = 0; i < 10; ++i) {
+    const HWND controls[] = {g.toggle,      g.autostart,    g.themeAuto,
+                             g.themeLight,  g.themeDark,    g.langAuto,
+                             g.langFr,      g.langEn,       g.iconVolume,
+                             g.iconNetwork, g.iconBattery,  g.notify,
+                             g.about,       g.install,      g.logClear,
+                             g.logAgent,    g.logPayload};
+    const RECT rects[] = {layout.toggleButton,     layout.autoButton,
+                          layout.themeAutoButton,  layout.themeLightButton,
+                          layout.themeDarkButton,  layout.langAutoButton,
+                          layout.langFrButton,     layout.langEnButton,
+                          layout.iconVolumeButton, layout.iconNetworkButton,
+                          layout.iconBatteryButton, layout.notifyButton,
+                          layout.aboutButton,      layout.installButton,
+                          layout.logClearButton,   layout.logAgent,
+                          layout.logPayload};
+    const int controlCount = static_cast<int>(sizeof(controls) / sizeof(controls[0]));
+    HDWP hdwp = BeginDeferWindowPos(controlCount);
+    for (int i = 0; i < controlCount; ++i) {
         const int w = rects[i].right - rects[i].left;
         const int h = rects[i].bottom - rects[i].top;
         if (hdwp) {
@@ -1378,14 +1704,234 @@ void RecreateAppFonts() {
             DeleteObject(font);
         }
     }
-    InvalidateRect(g.toggle, nullptr, TRUE);
-    InvalidateRect(g.autostart, nullptr, TRUE);
-    for (HWND button : {g.themeAuto, g.themeLight, g.themeDark, g.langAuto,
-                        g.langFr, g.langEn}) {
-        if (button) {
-            InvalidateRect(button, nullptr, TRUE);
+    InvalidateAllButtons();
+}
+
+// ---------------------------------------------------------------------------
+// Panneau « À propos »
+// ---------------------------------------------------------------------------
+int DrawAboutWrapped(HDC dc, const std::wstring& text, int x, int y, int width,
+                     HFONT font, COLORREF color) {
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT r = {x, y, x + width, y};
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &r,
+              DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    const int h = r.bottom - r.top;
+    r = {x, y, x + width, y + h};
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &r,
+              DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, oldFont);
+    return h;
+}
+
+void PaintAbout(HWND hwnd) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    const int width = client.right;
+    const int height = client.bottom;
+    if (width <= 0 || height <= 0) {
+        EndPaint(hwnd, &ps);
+        return;
+    }
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
+    HGDIOBJ oldBitmap = SelectObject(mem, bitmap);
+    {
+        Graphics graphics(mem);
+        graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+        graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+        SolidBrush background(GdiColor(g.theme.bg));
+        graphics.FillRectangle(&background, 0, 0, width, height);
+        DrawCard(graphics, client);
+    }
+    const int pad = Px(18);
+    const int textLeft = pad;
+    const int textWidth = width - 2 * pad;
+    int y = pad;
+
+    HFONT titleFont = MakeFont(Px(22), 700, L"Segoe UI");
+    RECT r = {textLeft, y, width - pad, y + Px(32)};
+    DrawLabel(mem, L"SoundIconHider", r, titleFont, g.theme.text,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DeleteObject(titleFont);
+    y += Px(32);
+
+    r = {textLeft, y, width - pad, y + Px(20)};
+    DrawLabel(mem, std::wstring(L"Version ") + SIH_VERSION_WSTRING, r,
+              g.fontSmall, g.theme.muted,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    y += Px(26);
+
+    y += DrawAboutWrapped(
+             mem,
+             T(L"Masque les icônes système (Volume, Réseau, Batterie) de la zone "
+               L"de notification de Windows 11.",
+               L"Hides system icons (Volume, Network, Battery) from the Windows "
+               L"11 notification area."),
+             textLeft, y, textWidth, g.fontSmall, g.theme.text) +
+         Px(12);
+
+    r = {textLeft, y, width - pad, y + Px(20)};
+    DrawLabel(mem, T(L"Licence : GPL-3.0-or-later", L"License: GPL-3.0-or-later"),
+              r, g.fontSmall, g.theme.text,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    y += Px(20);
+    r = {textLeft, y, width - pad, y + Px(20)};
+    DrawLabel(mem, L"Copyright (C) 2026 Jean-Cyril Poiraud <jclgms@gmail.com>",
+              r, g.fontSmall, g.theme.text,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    y += Px(24);
+
+    {
+        HGDIOBJ oldFont = SelectObject(mem, g.fontSmall);
+        RECT measure = {0, 0, 0, 0};
+        DrawTextW(mem, kRepoUrl, -1, &measure,
+                  DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem, oldFont);
+        const int linkW = measure.right - measure.left;
+        g_aboutLink = {textLeft, y - Px(2), textLeft + linkW, y + Px(20)};
+        r = {textLeft, y, textLeft + linkW, y + Px(20)};
+        DrawLabel(mem, kRepoUrl, r, g.fontSmall, g.theme.accent,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        HPEN pen = CreatePen(PS_SOLID, 1, g.theme.accent);
+        HGDIOBJ oldPen = SelectObject(mem, pen);
+        MoveToEx(mem, textLeft, y + Px(16), nullptr);
+        LineTo(mem, textLeft + linkW, y + Px(16));
+        SelectObject(mem, oldPen);
+        DeleteObject(pen);
+    }
+    y += Px(28);
+
+    DrawAboutWrapped(
+        mem,
+        T(L"Remerciements : m417z (mod Windhawk « Taskbar tray system icon "
+          L"tweaks », GPL-3.0), MinHook de Tsuda Kageyu (BSD 2-Clause), "
+          L"Pillow.",
+          L"Acknowledgements: m417z (Windhawk mod \"Taskbar tray system icon "
+          L"tweaks\", GPL-3.0), MinHook by Tsuda Kageyu (BSD 2-Clause), "
+          L"Pillow."),
+        textLeft, y, textWidth, g.fontLabel, g.theme.muted);
+
+    const int closeW = Px(92);
+    const int closeH = Px(30);
+    g_aboutClose = {width - pad - closeW, height - pad - closeH, width - pad,
+                    height - pad};
+    DrawActionButton(mem, g_aboutClose, T(L"Fermer", L"Close"), true, false,
+                     false);
+
+    BitBlt(dc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+    EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                              LPARAM lParam) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        PaintAbout(hwnd);
+        return 0;
+    case WM_LBUTTONDOWN: {
+        POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (PtInRect(&g_aboutClose, pt)) {
+            DestroyWindow(hwnd);
+        } else if (PtInRect(&g_aboutLink, pt)) {
+            ShellExecuteW(nullptr, L"open", kRepoUrl, nullptr, nullptr,
+                          SW_SHOWNORMAL);
+        }
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lParam) == HTCLIENT) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            if (PtInRect(&g_aboutClose, pt) || PtInRect(&g_aboutLink, pt)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        break;
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE || wParam == VK_RETURN) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        g_aboutWindow = nullptr;
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void ShowAbout() {
+    if (g_aboutWindow) {
+        SetForegroundWindow(g_aboutWindow);
+        return;
+    }
+    HINSTANCE inst = reinterpret_cast<HINSTANCE>(
+        GetWindowLongPtrW(g.window, GWLP_HINSTANCE));
+    RECT parent{};
+    GetWindowRect(g.window, &parent);
+    const int w = Px(430);
+    const int h = Px(410);
+    int x = parent.left + ((parent.right - parent.left) - w) / 2;
+    int y = parent.top + ((parent.bottom - parent.top) - h) / 2;
+    RECT work{};
+    if (MonitorWorkArea(MonitorFromWindow(g.window, MONITOR_DEFAULTTONEAREST),
+                        work)) {
+        if (x + w > work.right) {
+            x = work.right - w;
+        }
+        if (y + h > work.bottom) {
+            y = work.bottom - h;
+        }
+        if (x < work.left) {
+            x = work.left;
+        }
+        if (y < work.top) {
+            y = work.top;
         }
     }
+    EnableWindow(g.window, FALSE);
+    g_aboutWindow = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, kAboutClass,
+        T(L"À propos de SoundIconHider", L"About SoundIconHider"),
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, x, y, w, h, g.window,
+        nullptr, inst, nullptr);
+    if (!g_aboutWindow) {
+        EnableWindow(g.window, TRUE);
+        return;
+    }
+    ApplyDarkTitleBar(g_aboutWindow);
+    SetForegroundWindow(g_aboutWindow);
+    SetFocus(g_aboutWindow);
+    MSG msg{};
+    while (g_aboutWindow && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (g_aboutWindow) {
+        DestroyWindow(g_aboutWindow);
+    }
+    if (msg.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(msg.wParam));
+    }
+    EnableWindow(g.window, TRUE);
+    SetForegroundWindow(g.window);
 }
 
 LRESULT CALLBACK ButtonSubclassProc(HWND hwnd, UINT msg, WPARAM wParam,
@@ -1453,8 +1999,46 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLangEn)), inst,
             nullptr);
+        g.iconVolume = CreateWindowExW(
+            0, L"BUTTON", T(L"Volume", L"Volume"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdIconVolume)), inst,
+            nullptr);
+        g.iconNetwork = CreateWindowExW(
+            0, L"BUTTON", T(L"Réseau", L"Network"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdIconNetwork)), inst,
+            nullptr);
+        g.iconBattery = CreateWindowExW(
+            0, L"BUTTON", T(L"Batterie", L"Battery"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdIconBattery)), inst,
+            nullptr);
+        g.notifyWanted = ReadDword(L"Notify", 1) != 0;
+        g.notify = CreateWindowExW(
+            0, L"BUTTON", T(L"Notification d'échec", L"Failure notification"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdNotify)), inst,
+            nullptr);
+        g.about = CreateWindowExW(
+            0, L"BUTTON", T(L"À propos", L"About"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdAbout)), inst,
+            nullptr);
+        g.install = CreateWindowExW(
+            0, L"BUTTON", T(L"Installer", L"Install"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdInstall)), inst,
+            nullptr);
+        g.logClear = CreateWindowExW(
+            0, L"BUTTON", T(L"Vider les journaux", L"Clear logs"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLogClear)), inst,
+            nullptr);
         for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
-                            g.themeDark, g.langAuto, g.langFr, g.langEn}) {
+                            g.themeDark, g.langAuto, g.langFr, g.langEn,
+                            g.iconVolume, g.iconNetwork, g.iconBattery,
+                            g.notify, g.about, g.install, g.logClear}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
         const wchar_t* logClass = g.richEdit ? L"RICHEDIT50W" : L"EDIT";
@@ -1604,6 +2188,40 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                              g.langMode == mode, focus);
             return TRUE;
         }
+        if (item->CtlID == kIdIconVolume || item->CtlID == kIdIconNetwork ||
+            item->CtlID == kIdIconBattery) {
+            const DWORD bit = item->CtlID == kIdIconVolume    ? kIconVolume
+                              : item->CtlID == kIdIconNetwork ? kIconNetwork
+                                                              : kIconBattery;
+            const wchar_t* label =
+                item->CtlID == kIdIconVolume    ? T(L"Volume", L"Volume")
+                : item->CtlID == kIdIconNetwork ? T(L"Réseau", L"Network")
+                                                : T(L"Batterie", L"Battery");
+            DrawThemeSegment(item->hDC, item->rcItem, label,
+                             (g.hideIcons & bit) != 0, focus);
+            return TRUE;
+        }
+        if (item->CtlID == kIdNotify) {
+            DrawSwitch(item->hDC, item->rcItem, g.notifyWanted, disabled, focus);
+            return TRUE;
+        }
+        if (item->CtlID == kIdAbout) {
+            DrawActionButton(item->hDC, item->rcItem, T(L"À propos", L"About"),
+                             false, focus, disabled);
+            return TRUE;
+        }
+        if (item->CtlID == kIdInstall) {
+            const wchar_t* label =
+                IsInstalled() ? T(L"Désinstaller", L"Uninstall")
+                              : T(L"Installer", L"Install");
+            DrawActionButton(item->hDC, item->rcItem, label, false, focus,
+                             disabled);
+            return TRUE;
+        }
+        if (item->CtlID == kIdLogClear) {
+            DrawTrashIcon(item->hDC, item->rcItem, focus);
+            return TRUE;
+        }
         return FALSE;
     }
     case WM_COMMAND:
@@ -1639,8 +2257,100 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 RefreshLanguage();
                 Refresh();
             }
+        } else if (HIWORD(wParam) == BN_CLICKED &&
+                   (LOWORD(wParam) == kIdIconVolume ||
+                    LOWORD(wParam) == kIdIconNetwork ||
+                    LOWORD(wParam) == kIdIconBattery)) {
+            const DWORD bit = LOWORD(wParam) == kIdIconVolume    ? kIconVolume
+                              : LOWORD(wParam) == kIdIconNetwork ? kIconNetwork
+                                                                 : kIconBattery;
+            WriteDword(L"HideIcons", (g.hideIcons ^ bit) & 7);
+            g.hideIcons = ReadDword(L"HideIcons", 1) & 7;
+            for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
+                if (button) {
+                    InvalidateRect(button, nullptr, TRUE);
+                }
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            Refresh();
+        } else if (LOWORD(wParam) == kIdNotify &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            g.notifyWanted = !g.notifyWanted;
+            WriteDword(L"Notify", g.notifyWanted ? 1 : 0);
+            InvalidateRect(g.notify, nullptr, TRUE);
+            Refresh();
+        } else if (LOWORD(wParam) == kIdAbout &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            ShowAbout();
+        } else if (LOWORD(wParam) == kIdInstall &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            const bool installed = IsInstalled();
+            if (installed &&
+                MessageBoxW(
+                    hwnd,
+                    T(L"Désinstaller SoundIconHider ?\nLe masquage sera désactivé, le démarrage automatique et le raccourci du menu Démarrer retirés, et les fichiers installés supprimés. Les journaux sont conservés.",
+                      L"Uninstall SoundIconHider?\nMasking will be disabled, autostart and the Start menu shortcut removed, and installed files deleted. Logs are kept."),
+                    L"SoundIconHider",
+                    MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
+                return 0;
+            }
+            const int code =
+                RunCliWaitCode(installed ? L"uninstall" : L"install");
+            if (code != 0) {
+                if (installed) {
+                    ShowError(T(L"Désinstallation incomplète : le masquage et le démarrage automatique ont été retirés, mais certains fichiers installés sont utilisés. Fermez SoundIconHider puis supprimez %LOCALAPPDATA%\\Programs\\SoundIconHider.",
+                                L"Uninstall incomplete: masking and autostart were removed, but some installed files are in use. Close SoundIconHider then delete %LOCALAPPDATA%\\Programs\\SoundIconHider."));
+                } else {
+                    ShowError(T(L"Installation impossible : vérifiez que les fichiers de SoundIconHider sont présents et que SoundIconHider.exe peut être lancé.",
+                                L"Installation failed: check that SoundIconHider files are present and SoundIconHider.exe can run."));
+                }
+            }
+            Refresh();
+            InvalidateAllButtons();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (LOWORD(wParam) == kIdLogClear &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            if (MessageBoxW(
+                    hwnd,
+                    T(L"Vider les journaux de diagnostic de SoundIconHider ?\nLes fichiers agent.log, payload.log et leurs archives .old seront supprimés.",
+                      L"Clear SoundIconHider diagnostic logs?\nThe agent.log, payload.log files and their .old archives will be deleted."),
+                    L"SoundIconHider",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                if (!ClearLogs()) {
+                    ShowError(T(L"Impossible de supprimer certains journaux (fichiers utilisés). Fermez l'agent et l'interface puis réessayez.",
+                                L"Unable to delete some logs (files in use). Stop the agent and interface then try again."));
+                }
+                g.agentStamp.valid = false;
+                g.payloadStamp.valid = false;
+                g.lastAgentLog.clear();
+                g.lastPayloadLog.clear();
+                Refresh();
+            }
         }
         return 0;
+    case WM_LBUTTONDOWN: {
+        POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (PtInRect(&g.logAgentHit, pt)) {
+            OpenLogInExplorer(L"agent.log");
+            return 0;
+        }
+        if (PtInRect(&g.logPayloadHit, pt)) {
+            OpenLogInExplorer(L"payload.log");
+            return 0;
+        }
+        break;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lParam) == HTCLIENT) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            if (PtInRect(&g.logAgentHit, pt) || PtInRect(&g.logPayloadHit, pt)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        break;
     case WM_SETTINGCHANGE:
         if (lParam && wcscmp(reinterpret_cast<LPCWSTR>(lParam),
                               L"ImmersiveColorSet") == 0) {
@@ -1815,6 +2525,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         GdiplusShutdown(gdiplusToken);
         return 1;
     }
+
+    WNDCLASSEXW aboutWc{};
+    aboutWc.cbSize = sizeof(aboutWc);
+    aboutWc.lpfnWndProc = AboutWndProc;
+    aboutWc.hInstance = instance;
+    aboutWc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    aboutWc.lpszClassName = kAboutClass;
+    aboutWc.hIcon = g.iconBig;
+    aboutWc.hIconSm = g.iconSmall;
+    RegisterClassExW(&aboutWc);
 
     HWND hwnd = CreateWindowExW(
         0, kWindowClass, WindowTitle().c_str(),

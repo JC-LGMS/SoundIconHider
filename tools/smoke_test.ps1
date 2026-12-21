@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Smoke test CLI : vérifie les options autostart/log/theme/status et les codes
-# d'erreur, puis restaure les valeurs d'origine (ne touche pas à Enabled).
+# Smoke test CLI : vérifie les options autostart/log/theme/lang/icons/notify/
+# status/about/version et les codes d'erreur, puis restaure les valeurs
+# d'origine (ne touche pas à Enabled ni aux journaux).
 param([string]$Exe = (Join-Path $PSScriptRoot '..\bin\SoundIconHider.exe'))
 
 $ErrorActionPreference = 'Stop'
@@ -40,7 +41,8 @@ function Get-RunValue {
 
 function Restore-Values($values) {
   foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
-                      @('Lang', $values.Lang))) {
+                      @('Lang', $values.Lang), @('HideIcons', $values.HideIcons),
+                      @('Notify', $values.Notify))) {
     $name = $pair[0]
     $value = $pair[1]
     if ($null -eq $value) {
@@ -68,9 +70,12 @@ if (Test-Path $backupFile) {
 $origLog = Get-RegDword 'Log'
 $origTheme = Get-RegDword 'GuiTheme'
 $origLang = Get-RegDword 'Lang'
+$origIcons = Get-RegDword 'HideIcons'
+$origNotify = Get-RegDword 'Notify'
 $origRun = Get-RunValue
-[pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang; Run = $origRun } |
-  Export-Clixml -Path $backupFile
+[pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang
+                   HideIcons = $origIcons; Notify = $origNotify
+                   Run = $origRun } | Export-Clixml -Path $backupFile
 
 try {
   $r = Invoke-Cli @('inconnu')
@@ -100,11 +105,11 @@ try {
   $r = Invoke-Cli @('lang', 'rose')
   Check ($r.Code -eq 2) 'lang invalide -> code 2'
   $r = Invoke-Cli @('version')
-  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.0\.0') 'version'
+  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.1\.0') 'version'
   $r = Invoke-Cli @('--version')
-  Check ($r.Code -eq 0 -and $r.Out -match '1\.0\.0') '--version'
+  Check ($r.Code -eq 0 -and $r.Out -match '1\.1\.0') '--version'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'Version\s*:\s*1\.0\.0') 'status affiche la version'
+  Check ($r.Out -match 'Version\s*:\s*1\.1\.0') 'status affiche la version'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')
@@ -127,8 +132,47 @@ try {
   Check ($r.Code -eq 2) 'on arguments en trop -> code 2'
   $r = Invoke-Cli @('status', 'extra')
   Check ($r.Code -eq 2) 'status argument en trop -> code 2'
+  $r = Invoke-Cli @('icons', 'network')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'HideIcons') -eq 2) 'icons network -> HideIcons=2'
+  $r = Invoke-Cli @('icons')
+  Check ($r.Code -eq 0 -and $r.Out -match '(seau|network)') 'icons affiche le choix'
+  $r = Invoke-Cli @('icons', 'volume', 'battery')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'HideIcons') -eq 5) 'icons volume battery -> HideIcons=5'
+  $r = Invoke-Cli @('icons', 'all')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'HideIcons') -eq 7) 'icons all -> HideIcons=7'
+  $r = Invoke-Cli @('icons', 'none')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'HideIcons') -eq 0) 'icons none -> HideIcons=0'
+  $r = Invoke-Cli @('icons', 'volume')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'HideIcons') -eq 1) 'icons volume -> HideIcons=1'
+  $r = Invoke-Cli @('icons', 'inconnue')
+  Check ($r.Code -eq 2) 'icons invalide -> code 2'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match 'volume') 'status affiche les icones'
+  $r = Invoke-Cli @('notify', 'off')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'Notify') -eq 0) 'notify off -> Notify=0'
+  $r = Invoke-Cli @('notify', 'on')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'Notify') -eq 1) 'notify on -> Notify=1'
+  $r = Invoke-Cli @('notify', 'peut-etre')
+  Check ($r.Code -eq 2) 'notify invalide -> code 2'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match '(Notification|Notification)') 'status affiche la notification'
+  $r = Invoke-Cli @('about')
+  Check ($r.Code -eq 0 -and $r.Out -match 'GPL-3\.0-or-later' -and
+         $r.Out -match 'github\.com/JC-LGMS/SoundIconHider') 'about'
+  $r = Invoke-Cli @('log', 'path')
+  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider') 'log path'
+  $r = Invoke-Cli @('log', 'clear')
+  Check ($r.Code -eq 2 -and $r.Out -match '--yes') 'log clear sans --yes -> code 2'
+  $r = Invoke-Cli @('log', 'clear', '--yes', 'extra')
+  Check ($r.Code -eq 2) 'log clear argument en trop -> code 2'
+  $r = Invoke-Cli @('install', 'extra')
+  Check ($r.Code -eq 2) 'install argument en trop -> code 2'
+  $r = Invoke-Cli @('uninstall', 'extra')
+  Check ($r.Code -eq 2) 'uninstall argument en trop -> code 2'
 } finally {
-  Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang; Run = $origRun })
+  Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme
+    Lang = $origLang; HideIcons = $origIcons; Notify = $origNotify
+    Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }
 
