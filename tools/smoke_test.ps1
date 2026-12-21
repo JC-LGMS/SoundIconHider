@@ -99,6 +99,12 @@ try {
   Check ($r.Code -eq 0 -and (Get-RegDword 'Lang') -eq 0) 'lang auto -> Lang=0'
   $r = Invoke-Cli @('lang', 'rose')
   Check ($r.Code -eq 2) 'lang invalide -> code 2'
+  $r = Invoke-Cli @('version')
+  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.0\.0') 'version'
+  $r = Invoke-Cli @('--version')
+  Check ($r.Code -eq 0 -and $r.Out -match '1\.0\.0') '--version'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match 'Version\s*:\s*1\.0\.0') 'status affiche la version'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')

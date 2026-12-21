@@ -35,6 +35,29 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Numéro de version 1.0.0
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — aucune version identifiable** : les exécutables et
+  l'interface n'affichaient aucune version. → `src\common\Version.h`
+  (`SIH_VERSION_*`, `1.0.0`) partagé par le C++, les ressources Windows,
+  le CLI et la GUI ; ressource `VS_VERSION_INFO` (FileVersion/ProductVersion
+  1.0.0) intégrée aux trois `.exe`.
+- ⚠️ **Corrigé — parité GUI/CLI** : commande CLI `version` (alias
+  `--version`, `-v`) et ligne `Version` dans `status` ; version affichée dans
+  le titre de la fenêtre (`SoundIconHider 1.0.0 — icône Volume` / `— Volume
+  icon`) et dans l'en-tête de la carte Journaux (`v1.0.0`) quand les journaux
+  sont actifs.
+
+### Tests
+
+- `SoundIconHider.exe version` / `--version` → `SoundIconHider 1.0.0` ;
+  `status` affiche `Version : 1.0.0` ; smoke test étendu (27 vérifications).
+- Build OK, `test_log_classifier.exe` 32 cas OK, `test_log_io.exe` OK ; CI
+  GitHub Actions verte ; ressource de version vérifiée via les propriétés des
+  exécutables.
+
 ## 2026-12-21 — Corrections du quatrième audit
 
 ### ⚠️ Erreurs et problèmes

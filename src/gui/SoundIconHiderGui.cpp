@@ -10,6 +10,7 @@
 #include <richedit.h>
 
 #include "../common/Lang.h"
+#include "../common/Version.h"
 #include "LogClassifier.h"
 #include "LogIo.h"
 
@@ -154,6 +155,11 @@ App g;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return sih::Tr(g.lang, fr, en);
+}
+
+std::wstring WindowTitle() {
+    return std::wstring(L"SoundIconHider ") + SIH_VERSION_WSTRING +
+           T(L" — icône Volume", L" — Volume icon");
 }
 
 struct LayoutRects {
@@ -1047,6 +1053,12 @@ void PaintWindow(HWND hwnd) {
         DrawLabel(mem, T(L"Journaux désactivés (Log=0)", L"Logs disabled (Log=0)"),
                   right, g.fontSmall, g.theme.muted,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    } else {
+        RECT right = {layout.logs.left + Px(120), layout.logs.top + Px(8),
+                      layout.logs.right - Px(12), layout.logs.top + Px(32)};
+        DrawLabel(mem, L"v" SIH_VERSION_WSTRING, right, g.fontSmall,
+                  g.theme.muted,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     {
@@ -1205,9 +1217,7 @@ void RefreshLanguage() {
     if (!ComputeLanguage() || !g.window) {
         return;
     }
-    SetWindowTextW(g.window,
-                   T(L"SoundIconHider — icône Volume",
-                     L"SoundIconHider — Volume icon"));
+    SetWindowTextW(g.window, WindowTitle().c_str());
     // Le texte « aucun journal » et les noms des contrôles changent de langue.
     g.agentStamp.valid = false;
     g.payloadStamp.valid = false;
@@ -1807,8 +1817,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     }
 
     HWND hwnd = CreateWindowExW(
-        0, kWindowClass,
-        T(L"SoundIconHider — icône Volume", L"SoundIconHider — Volume icon"),
+        0, kWindowClass, WindowTitle().c_str(),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, windowX, windowY,
         Px(windowW), Px(windowH), nullptr, nullptr, instance, nullptr);
     if (!hwnd) {

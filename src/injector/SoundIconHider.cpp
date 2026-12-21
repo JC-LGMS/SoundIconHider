@@ -10,6 +10,7 @@
 //   SoundIconHider.exe log on|off              active/désactive les journaux de diagnostic
 //   SoundIconHider.exe theme auto|light|dark   règle le thème de l'interface
 //   SoundIconHider.exe lang auto|fr|en         règle la langue (FR/EN)
+//   SoundIconHider.exe version                 affiche la version (alias --version, -v)
 //   SoundIconHiderAgent.exe                    agent résident (démarrage auto / lancé par on)
 //
 // Tout se fait en tant qu'utilisateur normal (HKCU + processus du même
@@ -26,6 +27,7 @@
 #include <string>
 
 #include "../common/Lang.h"
+#include "../common/Version.h"
 
 #ifdef AGENT
 #define ENTRY_NAME AgentMain
@@ -616,6 +618,13 @@ int CmdStatus() {
         : langSetting == 2 ? T(L"anglais (choix manuel)", L"English (manual)")
                            : T(L"auto (suit Windows)", L"auto (follows Windows)");
     wprintf(T(L"Langue         : %s\n", L"Language       : %s\n"), langText);
+    wprintf(T(L"Version        : %s\n", L"Version        : %s\n"),
+            SIH_VERSION_WSTRING);
+    return 0;
+}
+
+int CmdVersion() {
+    wprintf(L"SoundIconHider %s\n", SIH_VERSION_WSTRING);
     return 0;
 }
 
@@ -715,7 +724,8 @@ void PrintUsage() {
         L"  SoundIconHider.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
         L"  SoundIconHider.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
         L"  SoundIconHider.exe theme auto|light|dark  règle le thème de l'interface (alias : clair, sombre)\n"
-        L"  SoundIconHider.exe lang auto|fr|en        règle la langue (alias : francais, english)\n",
+        L"  SoundIconHider.exe lang auto|fr|en        règle la langue (alias : francais, english)\n"
+        L"  SoundIconHider.exe version                affiche la version (alias : --version, -v)\n",
         L"Usage:\n"
         L"  SoundIconHider.exe on [--log]             hides the Volume icon and enables autostart\n"
         L"                                            (--log also enables diagnostic logs)\n"
@@ -724,7 +734,8 @@ void PrintUsage() {
         L"  SoundIconHider.exe autostart on|off       enables/removes starting the agent with Windows\n"
         L"  SoundIconHider.exe log on|off             enables/disables diagnostic logs (hot)\n"
         L"  SoundIconHider.exe theme auto|light|dark  sets the interface theme (aliases: clair, sombre)\n"
-        L"  SoundIconHider.exe lang auto|fr|en        sets the language (aliases: francais, english)\n"));
+        L"  SoundIconHider.exe lang auto|fr|en        sets the language (aliases: francais, english)\n"
+        L"  SoundIconHider.exe version                shows the version (aliases: --version, -v)\n"));
 }
 
 int ConMain(int argc, wchar_t** argv) {
@@ -748,6 +759,10 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"status" && argc == 2) {
         return CmdStatus();
+    }
+    if ((cmd == L"version" || cmd == L"--version" || cmd == L"-v") &&
+        argc == 2) {
+        return CmdVersion();
     }
     if (cmd == L"autostart" && argc == 3) {
         std::wstring value = argv[2];

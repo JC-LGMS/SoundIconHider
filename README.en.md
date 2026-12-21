@@ -45,6 +45,7 @@ cd bin
 .\SoundIconHider.exe lang auto       # language: follows Windows
 .\SoundIconHider.exe lang fr         # French (aliases: francais, french)
 .\SoundIconHider.exe lang en         # English (aliases: english, anglais)
+.\SoundIconHider.exe version         # version (aliases: --version, -v)
 ```
 
 Every graphical option is also available from the command line; any new
@@ -57,7 +58,8 @@ feature must keep this GUI/CLI parity:
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
-| Full status | `status` | Setting, agent, explorer, payload, icon, autostart, logs, theme, language |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.0.0`; version is also shown in the title bar, Logs header and `status` |
+| Full status | `status` | Setting, agent, explorer, payload, icon, autostart, logs, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
   `SoundIconHider` value under
@@ -212,6 +214,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
+src\common\Version.h                  shared version (1.0.0)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)

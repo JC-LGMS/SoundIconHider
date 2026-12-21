@@ -50,6 +50,7 @@ cd bin
 .\SoundIconHider.exe lang auto       # langue : suit Windows
 .\SoundIconHider.exe lang fr         # français (alias : francais, french)
 .\SoundIconHider.exe lang en         # anglais (alias : english, anglais)
+.\SoundIconHider.exe version         # version (alias : --version, -v)
 ```
 
 Toutes les options de l'interface graphique sont accessibles en ligne de
@@ -63,7 +64,8 @@ GUI/CLI :
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
-| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème, langue |
+| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.0.0` ; version aussi affichée dans la barre de titre, l'en-tête Journaux et `status` |
+| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème, langue, version |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
   `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
@@ -219,6 +221,7 @@ Limites connues :
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
+src\common\Version.h                  version partagée (1.0.0)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
