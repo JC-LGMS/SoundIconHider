@@ -132,8 +132,8 @@ Toutes les dates sont au format AAAA-MM-JJ.
   `notification d'echec envoyee` dans `agent.log` ; payload restauré et état
   final rétabli (`on --log`, icône Volume masquée, agent + interface ouverts).
 - Build OK, classifieur 32 cas et lecture des journaux OK ; CI GitHub Actions
-  (build + classifieur + lecture journaux + smoke test) à vérifier sur le
-  commit poussé.
+  (Compilation, classifieur, lecture journaux, smoke test CLI) verte sur le
+  commit `f132a98`.
 ## 2026-12-21 — Numéro de version 1.0.0
 
 ### ⚠️ Erreurs et problèmes
