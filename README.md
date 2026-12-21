@@ -200,17 +200,22 @@ Limites connues :
 - La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
   Automation (nom accessible « Volume » du bouton système, sensible à la
   langue de Windows : FR/EN ; code 3 « langue non prise en charge » sinon).
+- Non testé : Windows dont la langue système n'est ni le français ni
+  l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
 - Smoke test CLI : `powershell -File tools\smoke_test.ps1` (sauvegarde et
-  restaure `Log`, `GuiTheme` et la clé Run ; ne touche pas à `Enabled`) ;
-  exécuté aussi par GitHub Actions (`.github\workflows\build.yml`).
+  restaure `Log`, `GuiTheme`, `Lang` et la clé Run ; ne touche pas à
+  `Enabled`) ; auto-test du classement des journaux :
+  `build\test_log_classifier.exe` ; exécutés aussi par GitHub Actions
+  (`.github\workflows\build.yml`).
 
 ## Fichiers
 
 ```
 build.cmd                              compilation (ressource icône incluse)
-.github\workflows\build.yml            CI GitHub Actions (build + smoke test CLI)
+.github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
+src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
 src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
 src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
@@ -220,6 +225,7 @@ assets\appicon.png                     source 1024 px de l'icône
 tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
 tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
+tools\test_log_classifier.cpp          auto-test du classement des journaux
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 CHANGELOG.md                           historique des versions et erreurs/problèmes

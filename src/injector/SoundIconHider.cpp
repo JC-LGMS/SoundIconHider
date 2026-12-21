@@ -124,15 +124,17 @@ bool ProcessAlive(DWORD pid) {
     return wait == WAIT_TIMEOUT;
 }
 
-// Vrai si le processus pid a démarré depuis moins de maxAgeMs (pour ne pas
-// tuer un explorer déjà utilisé par l'utilisateur).
-bool ProcessIsRecent(DWORD pid, ULONGLONG maxAgeMs) {
+enum class ProcessAge { Recent, Old, Unknown };
+
+// Âge du processus pid par rapport à maxAgeMs (pour ne pas tuer un explorer
+// déjà utilisé par l'utilisateur). Unknown si l'information est inaccessible.
+ProcessAge ProcessAgeOf(DWORD pid, ULONGLONG maxAgeMs) {
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!h) {
-        return false;
+        return ProcessAge::Unknown;
     }
     FILETIME creation{}, exitTime{}, kernel{}, user{};
-    bool recent = false;
+    ProcessAge age = ProcessAge::Unknown;
     if (GetProcessTimes(h, &creation, &exitTime, &kernel, &user)) {
         FILETIME now{};
         GetSystemTimeAsFileTime(&now);
@@ -142,11 +144,13 @@ bool ProcessIsRecent(DWORD pid, ULONGLONG maxAgeMs) {
         n.LowPart = now.dwLowDateTime;
         n.HighPart = now.dwHighDateTime;
         if (n.QuadPart > c.QuadPart) {
-            recent = (n.QuadPart - c.QuadPart) / 10000ULL < maxAgeMs;
+            age = (n.QuadPart - c.QuadPart) / 10000ULL < maxAgeMs
+                      ? ProcessAge::Recent
+                      : ProcessAge::Old;
         }
     }
     CloseHandle(h);
-    return recent;
+    return age;
 }
 
 ULONGLONG NowMs() {
@@ -400,7 +404,8 @@ int AgentMain() {
         bool shouldRestart = lateHook || noHook || timeout;
 
         if (shouldRestart && restarts < 2 && NowMs() - lastRestart > 8000) {
-            if (ProcessIsRecent(pid, 120000)) {
+            const ProcessAge age = ProcessAgeOf(pid, 120000);
+            if (age == ProcessAge::Recent) {
                 restarts++;
                 lastRestart = NowMs();
                 AgentLog(L"restart explorer pid=%lu (lateHook=%d noHook=%d timeout=%d elapsed=%llu hookPid=%lu hookEarly=%lu)",
@@ -412,8 +417,13 @@ int AgentMain() {
             }
             if (!gaveUp) {
                 gaveUp = true;
-                AgentLog(T(L"restart explorer ignore (explorer actif depuis plus de 120 s) : relancez explorer pour masquer l'icone",
-                           L"restart explorer ignored (explorer running for over 120 s): restart explorer to hide the icon"));
+                if (age == ProcessAge::Old) {
+                    AgentLog(T(L"restart explorer ignore (explorer actif depuis plus de 120 s) : relancez explorer pour masquer l'icone",
+                               L"restart explorer ignored (explorer running for over 120 s): restart explorer to hide the icon"));
+                } else {
+                    AgentLog(T(L"restart explorer ignore (age de l'explorer inconnu) : relancez explorer pour masquer l'icone",
+                               L"restart explorer ignored (unknown explorer age): restart explorer to hide the icon"));
+                }
             }
         } else if (shouldRestart && restarts >= 2 && !gaveUp) {
             gaveUp = true;

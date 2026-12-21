@@ -36,6 +36,7 @@ cl /nologo /c /O2 /MT /TC /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN ^
 if errorlevel 1 exit /b 1
 
 cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
+  /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS ^
   /I"third_party\minhook\include" /I"%CWINRT%" ^
   src\payload\SoundIconHiderPayload.cpp ^
   build\buffer.obj build\hde64.obj build\hook.obj build\trampoline.obj ^
@@ -67,6 +68,12 @@ cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
   src\gui\SoundIconHiderGui.cpp build\SoundIconHider.res ^
   /Fo:build\SoundIconHiderGui.obj /Fe:bin\SoundIconHiderGui.exe ^
   /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:EMBED advapi32.lib user32.lib gdi32.lib
+if errorlevel 1 exit /b 1
+
+cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
+  tools\test_log_classifier.cpp ^
+  /Fo:build\test_log_classifier.obj /Fe:build\test_log_classifier.exe ^
+  /link user32.lib
 if errorlevel 1 exit /b 1
 
 echo Build OK

@@ -14,6 +14,10 @@ jobs:
         shell: cmd
         run: build.cmd
 
+      - name: Test classifieur de journaux
+        shell: cmd
+        run: build\test_log_classifier.exe
+
       - name: Smoke test CLI
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test.ps1

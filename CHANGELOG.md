@@ -37,6 +37,44 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Corrections du troisième audit
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — CI rouge sur chaque push** : les en-têtes C++/WinRT du SDK
+  10.0.26100 (runner GitHub `windows-latest`, MSVC 14.52) échouaient avec
+  `STL1011` (`<experimental/coroutine>` déprécié). → Définition
+  `/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` ajoutée à la
+  compilation du payload dans `build.cmd`.
+- ⚠️ **Corrigé — erreur française « Échec d'écriture registre … » non
+  surlignée** : le classement ne repliait que `A-Z` (le `É` majuscule restait
+  inchangé). → `ClassifyLogLine` déplacé dans `src\gui\LogClassifier.h`,
+  repli via `CharLowerW` (accents compris), motif `échec` ajouté.
+- ⚠️ **Corrigé — couverture de tests limitée au CLI** : ajout de
+  `tools\test_log_classifier.cpp` (32 cas FR/EN : erreurs, avertissements,
+  lignes normales), compilé par `build.cmd` en
+  `build\test_log_classifier.exe` et exécuté par la CI avant le smoke test.
+- ⚠️ **Corrigé — hauteur minimale trop petite** après l'ajout des cartes
+  Thème et Langue : `kMinHeight` porté de 620 à 700 DIP.
+- ⚠️ **Corrigé — message trompeur si l'âge d'explorer est illisible** :
+  `ProcessAgeOf` distingue `Recent` / `Old` / `Unknown` ; l'agent journalise
+  « âge de l'explorer inconnu » au lieu d'affirmer « plus de 120 s ».
+- ⚠️ **Corrigé — échec registre du payload jamais journalisé si `Log=0` au
+  premier échec** : `logged` n'est armé que si les journaux sont actifs ; un
+  échec ultérieur avec `Log=1` est bien écrit.
+- ⚠️ **Corrigé — documentation** : `Lang` ajouté à la liste des valeurs
+  sauvegardées par `smoke_test.ps1` dans `README.md` ; limite « langue
+  système non FR/EN → anglais » ajoutée dans les deux README ; nouveaux
+  fichiers `LogClassifier.h` et `test_log_classifier.cpp` listés.
+
+### Tests
+
+- `build.cmd` OK ; `build\test_log_classifier.exe` : 32 cas OK (dont
+  « Échec d'écriture registre » français et anglais).
+- `tools\smoke_test.ps1` : 24/24 OK.
+- Workflow GitHub Actions relancé après push : build, test classifieur et
+  smoke test CLI.
+
 ## 2026-12-21 — Documentation bilingue
 
 ### ⚠️ Erreurs et problèmes

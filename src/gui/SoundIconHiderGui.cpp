@@ -10,6 +10,7 @@
 #include <richedit.h>
 
 #include "../common/Lang.h"
+#include "LogClassifier.h"
 
 #include <cstdio>
 #include <cstring>
@@ -24,6 +25,8 @@
 namespace {
 
 using namespace Gdiplus;
+using sih::ClassifyLogLine;
+using sih::LogSeverity;
 
 constexpr wchar_t kRegSubKey[] = L"Software\\SoundIconHider";
 constexpr wchar_t kRunKey[] =
@@ -44,7 +47,7 @@ constexpr int kIdLangFr = 109;
 constexpr int kIdLangEn = 110;
 constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 440;
-constexpr int kMinHeight = 620;
+constexpr int kMinHeight = 700;
 constexpr int kDefaultHeight = 780;
 constexpr LONGLONG kMaxLogBytes = 16LL << 20;
 
@@ -53,8 +56,6 @@ constexpr wchar_t kPersonalizeKey[] =
 constexpr wchar_t kAccentKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
 constexpr wchar_t kDwmKey[] = L"Software\\Microsoft\\Windows\\DWM";
-
-enum class LogSeverity { Normal, Warning, Error };
 
 struct Theme {
     bool dark = false;
@@ -668,40 +669,6 @@ bool LogFileChanged(const std::wstring& path, App::LogStamp& stamp) {
     stamp.size = size;
     stamp.time = time;
     return true;
-}
-
-LogSeverity ClassifyLogLine(const std::wstring& line) {
-    std::wstring lower;
-    lower.reserve(line.size());
-    for (wchar_t c : line) {
-        lower += (c >= L'A' && c <= L'Z')
-                     ? static_cast<wchar_t>(c - L'A' + L'a')
-                     : c;
-    }
-    auto has = [&lower](const wchar_t* needle) {
-        return lower.find(needle) != std::wstring::npos;
-    };
-    // Échecs d'injection / de hook, versions non prises en charge, éléments
-    // XAML introuvables : erreur (rouge). Redémarrages d'explorer et replis de
-    // mise en page : avertissement (orange), sauf noHook/timeout = échec.
-    if (has(L"restart explorer")) {
-        return (has(L"nohook=1") || has(L"timeout=1"))
-                   ? LogSeverity::Error
-                   : LogSeverity::Warning;
-    }
-    if (has(L"echec") || has(L"\u00e9chou") || has(L"failed") ||
-        has(L"failure") || has(L"non prise en charge") ||
-        has(L"not supported") || has(L"prologue inattendu") ||
-        has(L"unexpected prologue") || has(L"introuvable") ||
-        has(L"not found") || has(L"abandon") || has(L"giving up")) {
-        return LogSeverity::Error;
-    }
-    if (has(L"non g\u00e9r\u00e9") || has(L"not handled") ||
-        has(L"unsupported child") || has(L"pas d'itemscontrol") ||
-        has(L"no itemscontrol")) {
-        return LogSeverity::Warning;
-    }
-    return LogSeverity::Normal;
 }
 
 // Les lignes en erreur sont en rouge gras sur fond rosé, les avertissements

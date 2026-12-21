@@ -127,7 +127,7 @@ bool WriteRegDword(const wchar_t* name, DWORD value) {
                                      REG_DWORD, &value, sizeof(value));
     if (res != ERROR_SUCCESS) {
         static std::atomic<bool> logged{false};
-        if (!logged.exchange(true)) {
+        if (g_logEnabled.load() && !logged.exchange(true)) {
             Log(T(L"Échec d'écriture registre %s (err=%ld)",
                   L"Registry write failed %s (err=%ld)"),
                 name, res);
