@@ -35,6 +35,49 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Toutes les options en ligne de commande
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — options de l'interface indisponibles en CLI** : le démarrage
+  automatique séparé, les journaux et le thème ne pouvaient pas être réglés
+  sans passer par l'interface ou le registre. → Commandes `autostart on|off`,
+  `log on|off` et `theme auto|light|dark` (alias `clair`/`sombre`), et
+  `status` complété (démarrage auto, journaux, thème).
+- ⚠️ **Corrigé — `on` réinitialisait `Log=0`** même si les journaux venaient
+  d'être activés par `log on`. → `on` ne modifie plus `Log`, sauf `--log` qui
+  l'active.
+- ⚠️ **Limite** : l'interface graphique réactive `Log=1` à son ouverture ;
+  un `log off` effectué avant doit être refait après ouverture de l'interface
+  si l'on veut garder les journaux désactivés.
+- ⚠️ **Limite** : `autostart on` exige que `SoundIconHiderAgent.exe` soit
+  présent à côté du CLI.
+
+### Ajouts
+
+- `SoundIconHider.exe autostart on|off` : pilote uniquement
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SoundIconHider`.
+- `SoundIconHider.exe log on|off` : écrit `Log` (pris en compte à chaud par
+  l'agent et le payload).
+- `SoundIconHider.exe theme auto|light|dark` : écrit `GuiTheme` (0/1/2),
+  pris en compte à chaud par l'interface ouverte.
+- `status` affiche désormais : démarrage auto, journaux, thème.
+- L'interface répercute à chaud `autostart` changé en CLI (resynchronisation
+  de l'interrupteur quand aucune opération `on`/`off` n'est en cours) et
+  « Journaux désactivés (Log=0) » quand `Log` change.
+
+### Tests
+
+- `autostart off` → clé Run supprimée, `status` et interrupteur GUI
+  désactivés ; `autostart on` → clé Run recréée, les deux réactivés.
+- `log off` → `status` `Log=0`, bandeau « Journaux désactivés » dans
+  l'interface ; `log on` → `Log=1`, bandeau retiré.
+- `theme light` / `theme dark` / `theme auto` → thème appliqué à chaud dans
+  l'interface ouverte et reflété par `status`.
+- `on` sans `--log` conserve `Log=1` déjà activé ; `on --log` l'active.
+- Arguments invalides (`theme rose`, `log peut-être`, commande inconnue) :
+  message d'usage et code de sortie 2.
+
 ## 2026-12-21 — Suppression du scintillement au redimensionnement
 
 ### ⚠️ Erreurs et problèmes

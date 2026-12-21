@@ -3,10 +3,13 @@
 // SoundIconHider.cpp — CLI + agent qui injectent SoundIconHiderPayload.dll
 // dans explorer.exe (processus de la barre des tâches).
 //
-//   SoundIconHider.exe on        masque l'icône Volume (installe le démarrage auto)
-//   SoundIconHider.exe off       restaure l'icône et retire le démarrage auto
-//   SoundIconHider.exe status    affiche l'état
-//   SoundIconHiderAgent.exe      agent résident (démarrage auto / lancé par on)
+//   SoundIconHider.exe on [--log]              masque l'icône Volume (installe le démarrage auto)
+//   SoundIconHider.exe off                     restaure l'icône et retire le démarrage auto
+//   SoundIconHider.exe status                  affiche l'état
+//   SoundIconHider.exe autostart on|off        pilote le démarrage de l'agent avec Windows
+//   SoundIconHider.exe log on|off              active/désactive les journaux de diagnostic
+//   SoundIconHider.exe theme auto|light|dark   règle le thème de l'interface
+//   SoundIconHiderAgent.exe                    agent résident (démarrage auto / lancé par on)
 //
 // Tout se fait en tant qu'utilisateur normal (HKCU + processus du même
 // utilisateur) : aucune élévation n'est nécessaire.
@@ -404,6 +407,13 @@ bool DeleteRunEntry() {
     return res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND;
 }
 
+bool HasRunEntry() {
+    DWORD type = 0;
+    DWORD size = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                        &type, nullptr, &size) == ERROR_SUCCESS;
+}
+
 int CmdOn(bool enableLog) {
     if (GetFileAttributesW(PayloadPath().c_str()) == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -413,7 +423,9 @@ int CmdOn(bool enableLog) {
     }
 
     WriteDword(L"Enabled", 1);
-    WriteDword(L"Log", enableLog ? 1 : 0);
+    if (enableLog) {
+        WriteDword(L"Log", 1);
+    }
     if (!WriteRunEntry()) {
         wprintf(L"Impossible d'écrire la clé Run.\n");
         return 2;
@@ -474,14 +486,76 @@ int CmdStatus() {
                 : L"non");
     wprintf(L"Icône masquée  : %s\n",
             pid && applied == pid ? L"oui" : L"non");
+    wprintf(L"Démarrage auto : %s\n", HasRunEntry() ? L"activé (on)" : L"désactivé (off)");
+    wprintf(L"Journaux       : %s\n",
+            ReadDword(L"Log") ? L"activés (Log=1)" : L"désactivés (Log=0)");
+    const DWORD theme = ReadDword(L"GuiTheme", 0);
+    wprintf(L"Thème          : %s\n",
+            theme == 1   ? L"clair (choix manuel)"
+            : theme == 2 ? L"sombre (choix manuel)"
+                         : L"auto (suit Windows)");
+    return 0;
+}
+
+int CmdAutostart(bool enable) {
+    if (enable &&
+        GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
+        wprintf(L"Agent introuvable dans %s.\n", ModuleDir().c_str());
+        return 2;
+    }
+    if (!(enable ? WriteRunEntry() : DeleteRunEntry())) {
+        wprintf(L"Impossible de modifier la clé Run.\n");
+        return 2;
+    }
+    wprintf(L"OK : démarrage automatique avec Windows %s.\n",
+            enable ? L"activé" : L"désactivé");
+    return 0;
+}
+
+int CmdLog(bool enable) {
+    if (!WriteDword(L"Log", enable ? 1 : 0)) {
+        wprintf(L"Impossible d'écrire le réglage Log.\n");
+        return 2;
+    }
+    wprintf(L"OK : journaux de diagnostic %s.\n",
+            enable ? L"activés (Log=1)" : L"désactivés (Log=0)");
+    return 0;
+}
+
+int CmdTheme(const std::wstring& value) {
+    DWORD theme = 0;
+    if (value == L"auto") {
+        theme = 0;
+    } else if (value == L"light" || value == L"clair") {
+        theme = 1;
+    } else if (value == L"dark" || value == L"sombre") {
+        theme = 2;
+    } else {
+        wprintf(L"Thème invalide : %s (attendu : auto, light ou dark).\n",
+                value.c_str());
+        return 2;
+    }
+    if (!WriteDword(L"GuiTheme", theme)) {
+        wprintf(L"Impossible d'écrire le réglage GuiTheme.\n");
+        return 2;
+    }
+    wprintf(L"OK : thème de l'interface réglé sur %s.\n",
+            theme == 1   ? L"clair"
+            : theme == 2 ? L"sombre"
+                         : L"auto (suit Windows)");
     return 0;
 }
 
 void PrintUsage() {
     wprintf(L"Utilisation :\n"
-            L"  SoundIconHider.exe on [--log]  masque l'icône Volume et active le démarrage auto\n"
-            L"  SoundIconHider.exe off         restaure l'icône et retire le démarrage auto\n"
-            L"  SoundIconHider.exe status      affiche l'état\n");
+            L"  SoundIconHider.exe on [--log]             masque l'icône Volume et active le démarrage auto\n"
+            L"                                            (--log active en plus les journaux de diagnostic)\n"
+            L"  SoundIconHider.exe off                    restaure l'icône et retire le démarrage auto\n"
+            L"  SoundIconHider.exe status                 affiche l'état complet\n"
+            L"  SoundIconHider.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
+            L"  SoundIconHider.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
+            L"  SoundIconHider.exe theme auto|light|dark  règle le thème de l'interface\n"
+            L"                                            (alias : clair, sombre)\n");
 }
 
 int ConMain(int argc, wchar_t** argv) {
@@ -499,6 +573,27 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"status") {
         return CmdStatus();
+    }
+    if (cmd == L"autostart" && argc > 2) {
+        std::wstring value = argv[2];
+        if (value == L"on") {
+            return CmdAutostart(true);
+        }
+        if (value == L"off") {
+            return CmdAutostart(false);
+        }
+    }
+    if (cmd == L"log" && argc > 2) {
+        std::wstring value = argv[2];
+        if (value == L"on") {
+            return CmdLog(true);
+        }
+        if (value == L"off") {
+            return CmdLog(false);
+        }
+    }
+    if (cmd == L"theme" && argc > 2) {
+        return CmdTheme(argv[2]);
     }
     PrintUsage();
     return 2;

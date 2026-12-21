@@ -28,26 +28,47 @@ XAML de la barre des tâches.
 ```powershell
 cd bin
 
-.\SoundIconHiderGui.exe       # interface graphique
-.\SoundIconHider.exe on       # masque l'icône + démarre l'agent + démarrage auto
-.\SoundIconHider.exe off      # restaure l'icône + retire le démarrage auto
-.\SoundIconHider.exe status   # état (réglage, agent, explorer, icône masquée)
-.\SoundIconHider.exe on --log # idem "on" avec journaux de diagnostic
+.\SoundIconHiderGui.exe              # interface graphique
+.\SoundIconHider.exe on              # masque l'icône + démarre l'agent + démarrage auto
+.\SoundIconHider.exe off             # restaure l'icône + retire le démarrage auto
+.\SoundIconHider.exe status          # état complet
+.\SoundIconHider.exe on --log        # idem "on" en activant les journaux de diagnostic
+.\SoundIconHider.exe autostart on    # active le démarrage de l'agent avec Windows
+.\SoundIconHider.exe autostart off   # retire le démarrage avec Windows
+.\SoundIconHider.exe log on          # active les journaux de diagnostic (à chaud)
+.\SoundIconHider.exe log off         # désactive les journaux de diagnostic (à chaud)
+.\SoundIconHider.exe theme auto      # thème de l'interface : suit Windows
+.\SoundIconHider.exe theme light     # thème clair (alias : clair)
+.\SoundIconHider.exe theme dark      # thème sombre (alias : sombre)
 ```
+
+Toutes les options de l'interface graphique sont accessibles en ligne de
+commande :
+
+| Option | Commande | Effet |
+|---|---|---|
+| Masquer / restaurer l'icône Volume | `on` / `off` | Active/désactive le masquage, l'agent et (pour `on`/`off`) le démarrage auto |
+| Démarrer avec Windows | `autostart on\|off` | Ajoute/retire uniquement la valeur Run, sans couper l'agent en cours |
+| Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
+| Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
+| État complet | `status` | Réglage, agent, explorer, payload, icône, démarrage auto, journaux, thème |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
   `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
   (lance `SoundIconHiderAgent.exe` à l'ouverture de session) et injecte le
-  payload dans `explorer.exe`.
+  payload dans `explorer.exe`. Il ne modifie pas le réglage des journaux,
+  sauf avec `--log` qui l'active (`Log=1`).
 - `off` remet `Enabled=0` : le payload restaure immédiatement l'icône, l'agent
   s'arrête et la clé Run est supprimée. Le payload reste chargé dans explorer
   jusqu'à sa prochaine fermeture, sans effet.
-- L'interface graphique active les journaux (`Log=1`) et appelle
-  `SoundIconHider.exe on --log` / `off`. L'interrupteur « Démarrer avec
-  Windows » pilote uniquement la clé Run, sans couper l'agent en cours ; son
-  choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
+- L'interface graphique active les journaux (`Log=1`) à son ouverture et
+  appelle `SoundIconHider.exe on --log` / `off`. L'interrupteur « Démarrer
+  avec Windows » pilote uniquement la clé Run, sans couper l'agent en cours ;
+  son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
-  prochaine ouverture de session tant que l'agent n'est pas relancé.
+  prochaine ouverture de session tant que l'agent n'est pas relancé. Un
+  changement fait en CLI (`autostart`, `theme`) est répercuté à chaud dans
+  l'interface ouverte.
 
 ### Journaux de diagnostic
 

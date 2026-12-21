@@ -1029,6 +1029,17 @@ void Refresh() {
     const StatusInfo status = ReadStatus();
     wchar_t oldText[256];
 
+    // Répercute un changement de la clé Run fait par le CLI (autostart on/off)
+    // quand aucune opération on/off de l'interface n'est en cours.
+    if (!g.child) {
+        const bool run = RunEntryExists();
+        if (run != g.autostartWanted) {
+            g.autostartWanted = run;
+            InvalidateRect(g.autostart, nullptr, TRUE);
+            InvalidateRect(g.window, nullptr, FALSE);
+        }
+    }
+
     std::wstring toggleName =
         status.enabled ? L"Masquer l'icône Volume (activé)"
                        : L"Masquer l'icône Volume (désactivé)";
@@ -1050,9 +1061,10 @@ void Refresh() {
     }
 
     wchar_t keyBuf[256];
-    _snwprintf_s(keyBuf, _TRUNCATE, L"%lu|%lu|%lu|%lu|%lu|%d|%d",
+    _snwprintf_s(keyBuf, _TRUNCATE, L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu",
                  status.enabled, status.pid, status.applied, status.hookPid,
-                 status.hookEarly, status.agent ? 1 : 0, g.child ? 1 : 0);
+                 status.hookEarly, status.agent ? 1 : 0, g.child ? 1 : 0,
+                 ReadDword(L"Log"));
     std::wstring key = keyBuf;
     if (key != g.lastStatusKey) {
         g.lastStatusKey = key;
