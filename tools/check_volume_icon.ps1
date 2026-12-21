@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Vérifie via UI Automation la présence de l'icône Volume dans la barre des tâches.
 # Sortie : "VOLUME VISIBLE" ou "VOLUME ABSENT", avec les éléments trouvés.
-param([switch]$Verbose)
+param(
+  [switch]$Verbose,
+  # Libellés accessibles connus (FR/EN/DE/ES/IT/PT/PL/RU/JA/KO), échappés
+  # Unicode pour rester compatible Windows PowerShell 5.1 sans BOM.
+  [string]$NamePattern = '^(Volume|Lautst\u00e4rke|Volumen|G\u0142o\u015bno\u015b\u0107|\u0413\u0440\u043e\u043c\u043a\u043e\u0441\u0442\u044c|\u97f3\u91cf|\ubcfc\ub968)\b'
+)
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -30,9 +35,9 @@ foreach ($el in $all) {
   $aid = $el.Current.AutomationId
 if ($el.Current.ClassName -eq 'SystemTray.OmniButtonCenter' -and
     $el.Current.AutomationId -eq 'SystemTrayIcon' -and
-    $name -match '^Volume\b') {
+    $name -match $NamePattern) {
     # Filtre limité au bouton système Windows (évite les applis tierces) ;
-    # le nom accessible reste sensible à la langue de Windows (FR/EN).
+    # libellés localisés par défaut, surchargeables avec -NamePattern.
     $hits += [pscustomobject]@{
       Name = $name
       Type = $el.Current.ControlType.ProgrammaticName

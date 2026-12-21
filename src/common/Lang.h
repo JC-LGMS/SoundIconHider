@@ -8,7 +8,7 @@
 
 namespace sih {
 
-constexpr wchar_t kLangRegSubKey[] = L"Software\\SoundIconHider";
+constexpr wchar_t kRegSubKey[] = L"Software\\SoundIconHider";
 
 enum class Lang { Fr, En };
 
@@ -16,7 +16,7 @@ inline DWORD ReadLangValue() {
     DWORD value = 0;
     DWORD size = sizeof(value);
     DWORD type = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kLangRegSubKey, L"Lang",
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegSubKey, L"Lang",
                      RRF_RT_REG_DWORD, &type, &value, &size) != ERROR_SUCCESS ||
         value > 2) {
         return 0;

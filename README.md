@@ -95,6 +95,9 @@ graphique (modifiable à chaud sans redémarrer explorer) :
   `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
   `GuiWidth`, `GuiHeight`, `GuiTheme`, `Lang`.
 
+Les journaux sont limités à ~2 Mio (rotation de l'ancien fichier en `.old`) et
+l'interface n'en lit que la fin (dernières 250 lignes).
+
 ## Fonctionnement
 
 1. `SoundIconHiderAgent.exe` (agent résident, sans fenêtre) repère le
@@ -198,16 +201,17 @@ Limites connues :
   différées hors de ce verrou, mais l'installation MinHook elle-même garde un
   risque résiduel très rare de blocage au démarrage d'explorer.
 - La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
-  Automation (nom accessible « Volume » du bouton système, sensible à la
-  langue de Windows : FR/EN ; code 3 « langue non prise en charge » sinon).
+  Automation (nom accessible localisé du bouton système — FR/EN/DE/ES/IT/PT/
+  PL/RU/JA/KO, surchargeable avec `-NamePattern` ; code 3 « langue non prise en
+  charge » sinon).
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
 - Smoke test CLI : `powershell -File tools\smoke_test.ps1` (sauvegarde et
   restaure `Log`, `GuiTheme`, `Lang` et la clé Run ; ne touche pas à
-  `Enabled`) ; auto-test du classement des journaux :
-  `build\test_log_classifier.exe` ; exécutés aussi par GitHub Actions
-  (`.github\workflows\build.yml`).
+  `Enabled`) ; auto-tests du classement des journaux et de la lecture de queue :
+  `build\test_log_classifier.exe` et `build\test_log_io.exe` ; exécutés aussi
+  par GitHub Actions (`.github\workflows\build.yml`).
 
 ## Fichiers
 
@@ -216,6 +220,7 @@ build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
+src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
 src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
 src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
@@ -226,6 +231,7 @@ tools\make_icon.py                     régénère appicon.png et le .ico (Pillo
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
 tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
 tools\test_log_classifier.cpp          auto-test du classement des journaux
+tools\test_log_io.cpp                  auto-test lecture de queue / fenêtre glissante
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 CHANGELOG.md                           historique des versions et erreurs/problèmes

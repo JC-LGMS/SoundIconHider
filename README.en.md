@@ -89,6 +89,9 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
   `AppliedPid`, `Kick`, `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`,
   `GuiWidth`, `GuiHeight`, `GuiTheme`, `Lang`.
 
+Logs are capped at ~2 MiB (the previous file is rotated to `.old`) and the UI
+only reads their tail (last 250 lines).
+
 ## How it works
 
 1. `SoundIconHiderAgent.exe` (resident windowless agent) finds the
@@ -191,15 +194,17 @@ Known limitations:
   but MinHook installation itself keeps a very rare residual risk of stalling
   explorer startup.
 - The automated check `tools\check_volume_icon.ps1` uses UI Automation (the
-  “Volume” accessible name of the system button, Windows language sensitive:
-  FR/EN; exit code 3 “unsupported language” otherwise).
+  localised accessible name of the system button — FR/EN/DE/ES/IT/PT/PL/RU/
+  JA/KO, overridable with `-NamePattern`; exit code 3 “unsupported language”
+  otherwise).
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
 - CLI smoke test: `powershell -File tools\smoke_test.ps1` (backs up and
   restores `Log`, `GuiTheme`, `Lang` and the Run value; does not touch
-  `Enabled`); log classifier self-test: `build\test_log_classifier.exe`; both
-  are also run by GitHub Actions (`.github\workflows\build.yml`).
+  `Enabled`); log classifier and log tail reader self-tests:
+  `build\test_log_classifier.exe` and `build\test_log_io.exe`; all are also run
+  by GitHub Actions (`.github\workflows\build.yml`).
 
 ## Files
 
@@ -208,6 +213,7 @@ build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
 src\gui\LogClassifier.h               FR/EN log line classifier
+src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)
 src\injector\SoundIconHider.cpp        CLI + agent (same source, /DAGENT)
 src\gui\SoundIconHiderGui.cpp          GDI+ UI (theme, accent, language, logs)
@@ -218,6 +224,7 @@ tools\make_icon.py                     regenerates appicon.png and the .ico (Pil
 tools\check_volume_icon.ps1            UIA check of the icon visibility
 tools\smoke_test.ps1                   CLI smoke test (options and error codes)
 tools\test_log_classifier.cpp          log classifier self-test
+tools\test_log_io.cpp                  log tail reader / sliding window self-test
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 CHANGELOG.md                           version history and errors/issues

@@ -8,7 +8,7 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Compilation
         shell: cmd
@@ -17,6 +17,10 @@ jobs:
       - name: Test classifieur de journaux
         shell: cmd
         run: build\test_log_classifier.exe
+
+      - name: Test lecture des journaux
+        shell: cmd
+        run: build\test_log_io.exe
 
       - name: Smoke test CLI
         shell: pwsh

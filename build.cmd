@@ -76,4 +76,9 @@ cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
   /link user32.lib
 if errorlevel 1 exit /b 1
 
+cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
+  tools\test_log_io.cpp ^
+  /Fo:build\test_log_io.obj /Fe:build\test_log_io.exe
+if errorlevel 1 exit /b 1
+
 echo Build OK

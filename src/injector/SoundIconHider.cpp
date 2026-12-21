@@ -35,11 +35,12 @@
 
 namespace {
 
-constexpr wchar_t kRegSubKey[] = L"Software\\SoundIconHider";
+using sih::kRegSubKey;
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"SoundIconHider";
 constexpr wchar_t kMutexName[] = L"Local\\SoundIconHiderAgent";
+constexpr ULONGLONG kMaxLogFileBytes = 2ULL << 20;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return sih::Tr(sih::ResolveLang(), fr, en);
@@ -174,6 +175,17 @@ void AgentLog(const wchar_t* fmt, ...) {
     std::wstring dir = std::wstring(base) + L"\\SoundIconHider";
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring file = dir + L"\\agent.log";
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &attr)) {
+        const ULONGLONG fileSize =
+            (static_cast<ULONGLONG>(attr.nFileSizeHigh) << 32) |
+            attr.nFileSizeLow;
+        if (fileSize > kMaxLogFileBytes) {
+            std::wstring oldFile = file + L".old";
+            MoveFileExW(file.c_str(), oldFile.c_str(),
+                        MOVEFILE_REPLACE_EXISTING);
+        }
+    }
 
     SYSTEMTIME st;
     GetLocalTime(&st);

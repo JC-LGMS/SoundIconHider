@@ -35,6 +35,40 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Corrections du quatrième audit
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — optimisations des journaux non testées par la CI** :
+  `ReadLog`/`ComputeLogWindowUpdate` déplacés dans `src\gui\LogIo.h` et testés
+  par `tools\test_log_io.cpp` (fenêtre glissante, fichier UTF-8 300 lignes,
+  gros journaux UTF-8 et UTF-16LE > 1 Mio, fichier absent), compilé en
+  `build\test_log_io.exe` et exécuté par la CI.
+- ⚠️ **Corrigé — journaux sans limite de taille** : `AgentLog` et `Log`
+  font tourner le fichier au-delà de 2 Mio (`agent.log.old`/`payload.log.old`),
+  ce qui borne l'espace disque ; vérifié avec un `payload.log` de 2,52 Mo →
+  rotation en `.old` puis nouveau fichier de 0,4 Ko.
+- ⚠️ **Corrigé — relecture complète du 1 Mio de queue** : `ReadLog` remonte
+  désormais par blocs de 64 Kio depuis la fin et s'arrête dès qu'il y a assez
+  de lignes (> 251), ne lisant que le nécessaire (plafond 1 Mio conservé).
+- ⚠️ **Corrigé — code dupliqué** : clé de registre `Software\SoundIconHider`
+  définie une seule fois dans `Lang.h` (`using sih::kRegSubKey`) ; lancement du
+  CLI GUI factorisé dans `LaunchCli` (`RunCli`/`RunCliWait`).
+- ⚠️ **Corrigé — `check_volume_icon.ps1` limité à FR/EN** : libellés par
+  défaut étendus (DE/ES/IT/PT/PL/RU/JA/KO, échappés Unicode pour PowerShell
+  5.1) + paramètre `-NamePattern` ; code 3 si aucun libellé ne correspond.
+- ⚠️ **Corrigé — avertissement CI `actions/checkout@v4`** : passage à
+  `actions/checkout@v5`.
+
+### Tests
+
+- `test_log_io.exe` OK ; `test_log_classifier.exe` 32 cas OK ;
+  `smoke_test.ps1` 24/24 OK ; `check_volume_icon.ps1` → `VOLUME ABSENT`
+  (icône masquée).
+- Rotation `payload.log` vérifiée (2,52 Mo → `.old`, nouveau fichier) puis
+  journaux d'origine restaurés ; CI GitHub Actions exécute build, classifieur,
+  lecture des journaux et smoke test.
+
 ## 2026-12-21 — Optimisation réelle des journaux (lecture et affichage)
 
 ### ⚠️ Erreurs et problèmes
