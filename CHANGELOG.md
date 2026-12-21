@@ -19,8 +19,6 @@ Toutes les dates sont au format AAAA-MM-JJ.
   notification de chargement de `SystemTray.dll` reste sous loader lock (nécessaire
   pour précéder la création des icônes) ; les écritures registre/journal sont,
   elles, différées hors de ce verrou.
-- ⚠️ **Journaux > 16 Mo** : non affichés dans l'interface (lecture complète en
-  mémoire, 250 dernières lignes seulement).
 - ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
   session en cours, mais plus automatiquement au prochain logon tant que
   l'agent n'est pas relancé.
@@ -36,6 +34,39 @@ Toutes les dates sont au format AAAA-MM-JJ.
   faire `off` + redémarrer explorer avant de recompiler.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
+
+## 2026-12-21 — Optimisation réelle des journaux (lecture et affichage)
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — lecture complète des journaux à chaque changement** : l'ancien
+  `ReadFileBytes` chargeait et décodait tout le fichier (plafond 16 Mo, au-delà
+  « aucun journal »). → `ReadLog` lit uniquement la fin du fichier (1 Mio max)
+  avec détection d'encodage sur l'en-tête (BOM UTF-8/UTF-16LE ou motif UTF-16LE
+  brut), alignement UTF-16 et saut de la première ligne partielle ; les
+  journaux de plus de 16 Mo sont désormais affichés normalement. Suppression du
+  code devenu mort (`ReadFileBytes`, `DecodeText`, `DecodeUtf16`, constante
+  `kMaxLogBytes`, commentaire `shortcut:`).
+- ⚠️ **Corrigé — reconstruction complète des zones RichEdit dès que le journal
+  dépasse 250 lignes** : le nouveau texte n'était plus un préfixe de l'ancien
+  (une ligne de tête sortait), donc chaque nouvelle ligne réinsérait 250 lignes
+  formatées. → `ComputeLogWindowUpdate` détecte le décalage de fenêtre glissante
+  et `UpdateLogControl` supprime les lignes de tête dans le contrôle
+  (`EM_LINEINDEX` + `EM_SETSEL`/`EM_REPLACESEL`) puis n'insère que le suffixe ;
+  reconstruction complète réservée aux remplacements/troncatures/thèmes.
+
+### Tests
+
+- Journal `agent.log` synthétique de 300 lignes : 250 lignes affichées (051 à
+  300) ; ajout d'une ligne → 052 à 301 sans reconstruction complète (texte du
+  contrôle RichEdit vérifié).
+- Journal `agent.log` UTF-8 de 23,2 Mo : 250 dernières lignes affichées, ligne
+  d'erreur finale présente.
+- Journal `payload.log` UTF-16LE brut de 17,9 Mo : 250 dernières lignes
+  affichées, dernière ligne « Échec d'écriture registre AppliedPid (err=5) »
+  présente.
+- Journaux d'origine restaurés après tests ; build OK, `test_log_classifier`
+  32 cas OK, `smoke_test.ps1` 24/24 OK, CI GitHub Actions verte.
 
 ## 2026-12-21 — Optimisation de la peinture et du rafraîchissement
 

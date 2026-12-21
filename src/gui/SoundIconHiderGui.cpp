@@ -49,7 +49,6 @@ constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 440;
 constexpr int kMinHeight = 700;
 constexpr int kDefaultHeight = 780;
-constexpr LONGLONG kMaxLogBytes = 16LL << 20;
 
 constexpr wchar_t kPersonalizeKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -525,66 +524,114 @@ void ShowError(const wchar_t* text) {
 }
 
 // ---------------------------------------------------------------------------
-// Journaux : agent.log en UTF-8 (avec BOM), payload.log en UTF-16LE brut
+// Journaux : agent.log en UTF-8 (avec BOM), payload.log en UTF-16LE brut.
+// Seule la fin du fichier (1 Mio max) est lue : coût borné quelle que soit la
+// taille du journal, et les journaux de plus de 16 Mo restent affichables.
 // ---------------------------------------------------------------------------
-bool ReadFileBytes(const std::wstring& path, std::vector<char>& data) {
+constexpr size_t kLogTailBytes = 1024 * 1024;
+
+std::wstring TailLines(const std::wstring& in, size_t maxLines);
+
+std::wstring ReadLog(const std::wstring& path) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        return false;
+        return L"";
     }
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0 ||
-        size.QuadPart > kMaxLogBytes) {
-        // shortcut: un journal au-delà de 16 Mo n'est pas affiché, passer à une lecture par blocs si nécessaire.
+    if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0) {
         CloseHandle(h);
-        return false;
+        return L"";
     }
-    data.resize(static_cast<size_t>(size.QuadPart));
+
+    // Encodage détecté sur les premiers octets (BOM ou motif UTF-16LE brut).
+    unsigned char head[3]{};
+    DWORD headRead = 0;
+    ReadFile(h, head, sizeof(head), &headRead, nullptr);
+    bool utf16 = false;
+    bool utf8Bom = false;
+    if (headRead >= 2 && head[0] == 0xFF && head[1] == 0xFE) {
+        utf16 = true;
+    } else if (headRead >= 3 && head[0] == 0xEF && head[1] == 0xBB &&
+               head[2] == 0xBF) {
+        utf8Bom = true;
+    } else if (headRead >= 2 && head[0] != 0 && head[1] == 0) {
+        utf16 = true;
+    }
+
+    const LONGLONG tail = static_cast<LONGLONG>(kLogTailBytes);
+    LONGLONG start = size.QuadPart > tail ? size.QuadPart - tail : 0;
+    if (utf16 && (start & 1)) {
+        --start;
+    }
+    const size_t toRead = static_cast<size_t>(size.QuadPart - start);
+    std::vector<char> data(toRead);
+    LARGE_INTEGER pos{};
+    pos.QuadPart = start;
     DWORD read = 0;
-    BOOL ok = ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &read, nullptr);
+    if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN) ||
+        (toRead && (!ReadFile(h, data.data(), static_cast<DWORD>(toRead), &read,
+                              nullptr) ||
+                    read != toRead))) {
+        CloseHandle(h);
+        return L"";
+    }
     CloseHandle(h);
-    if (!ok) {
-        return false;
-    }
-    data.resize(read);
-    return true;
-}
 
-std::wstring DecodeUtf16(const char* data, size_t size) {
-    size &= ~static_cast<size_t>(1);
-    std::wstring text(size / sizeof(wchar_t), L'\0');
-    if (size) {
-        memcpy(text.data(), data, size);
-    }
-    return text;
-}
-
-std::wstring DecodeText(const std::vector<char>& bytes) {
-    if (bytes.empty()) {
-        return L"";
-    }
-    const auto* p = reinterpret_cast<const unsigned char*>(bytes.data());
-    size_t size = bytes.size();
     size_t offset = 0;
-    if (size >= 2 && p[0] == 0xFF && p[1] == 0xFE) {
-        return DecodeUtf16(bytes.data() + 2, size - 2);
-    }
-    if (size >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) {
+    if (start > 0) {
+        // Bloc pris au milieu du fichier : ignorer la première ligne partielle.
+        bool found = false;
+        if (utf16) {
+            for (size_t i = 0; i + 1 < data.size(); i += 2) {
+                if (data[i] == '\n' && data[i + 1] == '\0') {
+                    offset = i + 2;
+                    found = true;
+                    break;
+                }
+            }
+        } else {
+            for (size_t i = 0; i < data.size(); ++i) {
+                if (data[i] == '\n') {
+                    offset = i + 1;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            return L"";
+        }
+    } else if (utf16) {
+        if (headRead >= 2 && head[0] == 0xFF && head[1] == 0xFE) {
+            offset = 2;
+        }
+    } else if (utf8Bom) {
         offset = 3;
-    } else if (size >= 2 && p[0] != 0 && p[1] == 0) {
-        return DecodeUtf16(bytes.data(), size);
     }
-    int n = MultiByteToWideChar(CP_UTF8, 0, bytes.data() + offset,
-                                static_cast<int>(size - offset), nullptr, 0);
-    if (n <= 0) {
+    if (offset >= data.size()) {
         return L"";
     }
-    std::wstring text(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, bytes.data() + offset,
-                        static_cast<int>(size - offset), text.data(), n);
-    return text;
+
+    std::wstring text;
+    if (utf16) {
+        size_t bytes = data.size() - offset;
+        bytes &= ~static_cast<size_t>(1);
+        text.resize(bytes / sizeof(wchar_t));
+        if (bytes) {
+            memcpy(text.data(), data.data() + offset, bytes);
+        }
+    } else {
+        const char* begin = data.data() + offset;
+        const int bytes = static_cast<int>(data.size() - offset);
+        const int n = MultiByteToWideChar(CP_UTF8, 0, begin, bytes, nullptr, 0);
+        if (n > 0) {
+            text.resize(static_cast<size_t>(n));
+            MultiByteToWideChar(CP_UTF8, 0, begin, bytes, text.data(), n);
+        }
+    }
+    return TailLines(text, kMaxLogLines);
 }
 
 std::wstring TailLines(const std::wstring& in, size_t maxLines) {
@@ -619,14 +666,6 @@ std::wstring TailLines(const std::wstring& in, size_t maxLines) {
         ++pos;
     }
     return text.substr(pos);
-}
-
-std::wstring ReadLog(const std::wstring& path) {
-    std::vector<char> bytes;
-    if (!ReadFileBytes(path, bytes)) {
-        return L"";
-    }
-    return TailLines(DecodeText(bytes), kMaxLogLines);
 }
 
 std::wstring LogDir() {
@@ -672,6 +711,43 @@ bool LogFileChanged(const std::wstring& path, App::LogStamp& stamp) {
     return true;
 }
 
+struct LogWindowUpdate {
+    bool reuse = false;
+    size_t dropLines = 0;
+    size_t insertAt = 0;
+};
+
+// Détecte le cas courant où le nouveau texte est un suffixe de l'ancien
+// (fenêtre glissante des 250 dernières lignes) suivi de nouvelles lignes.
+LogWindowUpdate ComputeLogWindowUpdate(const std::wstring& oldText,
+                                       const std::wstring& text) {
+    LogWindowUpdate update;
+    if (oldText.empty() || text == oldText) {
+        return update;
+    }
+    size_t boundary = 0;
+    while (boundary < oldText.size()) {
+        const size_t remaining = oldText.size() - boundary;
+        if (remaining <= text.size() &&
+            text.compare(0, remaining, oldText, boundary, remaining) == 0) {
+            update.reuse = true;
+            for (size_t i = 0; i < boundary; ++i) {
+                if (oldText[i] == L'\n') {
+                    ++update.dropLines;
+                }
+            }
+            update.insertAt = remaining;
+            return update;
+        }
+        const size_t nl = oldText.find(L'\n', boundary);
+        if (nl == std::wstring::npos) {
+            break;
+        }
+        boundary = nl + 1;
+    }
+    return update;
+}
+
 // Les lignes en erreur sont en rouge gras sur fond rosé, les avertissements
 // en orange foncé sur fond ambré (RichEdit 4.1, repli texte brut si absent).
 void UpdateLogControl(HWND edit, const std::wstring& oldText,
@@ -680,15 +756,26 @@ void UpdateLogControl(HWND edit, const std::wstring& oldText,
     if (!g.richEdit) {
         SetWindowTextW(edit, text.c_str());
     } else {
-        // Cas courant (lignes ajoutées à la fin) : n'insérer que le suffixe.
-        const bool append =
-            !oldText.empty() && text.size() > oldText.size() &&
-            text.compare(0, oldText.size(), oldText) == 0;
+        const LogWindowUpdate update = ComputeLogWindowUpdate(oldText, text);
         SendMessageW(edit, EM_SETREADONLY, FALSE, 0);
-        if (!append) {
+        bool reuse = update.reuse;
+        if (reuse && update.dropLines > 0) {
+            const LRESULT firstKept = SendMessageW(
+                edit, EM_LINEINDEX, static_cast<WPARAM>(update.dropLines), 0);
+            if (firstKept < 0) {
+                reuse = false;
+            } else if (firstKept > 0) {
+                SendMessageW(edit, EM_SETSEL, 0, static_cast<LPARAM>(firstKept));
+                SendMessageW(edit, EM_REPLACESEL, FALSE,
+                             reinterpret_cast<LPARAM>(L""));
+            }
+        }
+        size_t pos = 0;
+        if (reuse) {
+            pos = update.insertAt;
+        } else {
             SetWindowTextW(edit, L"");
         }
-        size_t pos = append ? oldText.size() : 0;
         while (pos < text.size()) {
             size_t end = text.find(L'\n', pos);
             std::wstring line =
