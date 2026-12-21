@@ -19,9 +19,10 @@ XAML de la barre des tâches.
   l'ouverture de session.
 - Interface graphique : interrupteurs Activer / Démarrer avec Windows, état
   détaillé, journaux Agent et Payload colorés (les erreurs et avertissements
-  sont mis en évidence), thème clair/sombre `Auto` ou manuel reprenant la
-  couleur d'accentuation Windows, adaptation aux écrans de DPI différents,
-  mémorisation de la position et de la taille de la fenêtre.
+  sont mis en évidence), thème clair/sombre `Auto` ou manuel (avec palette
+  système en mode Contraste élevé) reprenant la couleur d'accentuation
+  Windows, adaptation aux écrans de DPI différents, mémorisation de la
+  position et de la taille de la fenêtre.
 
 ## Utilisation
 
@@ -43,7 +44,8 @@ cd bin
 ```
 
 Toutes les options de l'interface graphique sont accessibles en ligne de
-commande :
+commande ; toute nouvelle fonctionnalité doit respecter cette parité
+GUI/CLI :
 
 | Option | Commande | Effet |
 |---|---|---|
@@ -101,9 +103,11 @@ graphique (modifiable à chaud sans redémarrer explorer) :
    payload est injecté après le chargement de `SystemTray.dll`, les icônes
    déjà créées échappent au hook : le payload le signale (`HookEarly=0`) et
    l'agent redémarre alors explorer une fois pour injecter à temps
-   (`HookEarly=1`). C'est le cas typique au démarrage de session : l'icône
-   est masquée ~4–5 s après l'ouverture de session, avec un bref
-   redémarrage d'explorer.
+   (`HookEarly=1`), uniquement si explorer vient d'être lancé (moins de
+   2 minutes) ; sinon il journalise un avertissement et demande de relancer
+   explorer manuellement pour ne pas fermer les fenêtres en cours. C'est le
+   cas typique au démarrage de session : l'icône est masquée ~4–5 s après
+   l'ouverture de session, avec un bref redémarrage d'explorer.
 4. L'agent réinjecte automatiquement dans tout nouvel explorer (redémarrage
    manuel de la barre des tâches, etc.) et vérifie via `AppliedPid` que
    l'icône est réellement prise en charge.
@@ -179,17 +183,23 @@ Limites connues :
   antivirus/EDR (comportement de type injecteur générique).
 - Après une mise à jour Windows non prise en charge, l'agent peut redémarrer
   explorer jusqu'à deux fois avant d'abandonner (aucune boucle infinie).
+- Le hook précoce est installé dans la notification de chargement de
+  `SystemTray.dll` (sous loader lock) : les écritures registre/journal sont
+  différées hors de ce verrou, mais l'installation MinHook elle-même garde un
+  risque résiduel très rare de blocage au démarrage d'explorer.
 - La vérification automatisée `tools\check_volume_icon.ps1` utilise UI
   Automation (nom accessible « Volume » du bouton système, sensible à la
-  langue de Windows : FR/EN).
+  langue de Windows : FR/EN ; code 3 « langue non prise en charge » sinon).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
 - Smoke test CLI : `powershell -File tools\smoke_test.ps1` (sauvegarde et
-  restaure `Log`, `GuiTheme` et la clé Run ; ne touche pas à `Enabled`).
+  restaure `Log`, `GuiTheme` et la clé Run ; ne touche pas à `Enabled`) ;
+  exécuté aussi par GitHub Actions (`.github\workflows\build.yml`).
 
 ## Fichiers
 
 ```
 build.cmd                              compilation (ressource icône incluse)
+.github\workflows\build.yml            CI GitHub Actions (build + smoke test CLI)
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
 src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
 src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, journaux)

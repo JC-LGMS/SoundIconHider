@@ -117,6 +117,31 @@ bool ProcessAlive(DWORD pid) {
     return wait == WAIT_TIMEOUT;
 }
 
+// Vrai si le processus pid a démarré depuis moins de maxAgeMs (pour ne pas
+// tuer un explorer déjà utilisé par l'utilisateur).
+bool ProcessIsRecent(DWORD pid, ULONGLONG maxAgeMs) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) {
+        return false;
+    }
+    FILETIME creation{}, exitTime{}, kernel{}, user{};
+    bool recent = false;
+    if (GetProcessTimes(h, &creation, &exitTime, &kernel, &user)) {
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        ULARGE_INTEGER c{}, n{};
+        c.LowPart = creation.dwLowDateTime;
+        c.HighPart = creation.dwHighDateTime;
+        n.LowPart = now.dwLowDateTime;
+        n.HighPart = now.dwHighDateTime;
+        if (n.QuadPart > c.QuadPart) {
+            recent = (n.QuadPart - c.QuadPart) / 10000ULL < maxAgeMs;
+        }
+    }
+    CloseHandle(h);
+    return recent;
+}
+
 ULONGLONG NowMs() {
     return GetTickCount64();
 }
@@ -364,16 +389,21 @@ int AgentMain() {
         bool shouldRestart = lateHook || noHook || timeout;
 
         if (shouldRestart && restarts < 2 && NowMs() - lastRestart > 8000) {
-            restarts++;
-            lastRestart = NowMs();
-            AgentLog(L"restart explorer pid=%lu (lateHook=%d noHook=%d timeout=%d elapsed=%llu hookPid=%lu hookEarly=%lu)",
-                     pid, lateHook ? 1 : 0, noHook ? 1 : 0, timeout ? 1 : 0,
-                     elapsed, hookPid, hookEarly);
-            RestartShell();
-            lastPid = 0;
-            continue;
-        }
-        if (shouldRestart && restarts >= 2 && !gaveUp) {
+            if (ProcessIsRecent(pid, 120000)) {
+                restarts++;
+                lastRestart = NowMs();
+                AgentLog(L"restart explorer pid=%lu (lateHook=%d noHook=%d timeout=%d elapsed=%llu hookPid=%lu hookEarly=%lu)",
+                         pid, lateHook ? 1 : 0, noHook ? 1 : 0, timeout ? 1 : 0,
+                         elapsed, hookPid, hookEarly);
+                RestartShell();
+                lastPid = 0;
+                continue;
+            }
+            if (!gaveUp) {
+                gaveUp = true;
+                AgentLog(L"restart explorer ignore (explorer actif depuis plus de 120 s) : relancez explorer pour masquer l'icone");
+            }
+        } else if (shouldRestart && restarts >= 2 && !gaveUp) {
             gaveUp = true;
             AgentLog(L"abandon apres 2 redemarrages : icone non masquee "
                      L"(hookPid=%lu hookEarly=%lu)",
@@ -596,16 +626,22 @@ int ConMain(int argc, wchar_t** argv) {
     }
     std::wstring cmd = argv[1];
     if (cmd == L"on") {
-        bool log = argc > 2 && std::wstring(argv[2]) == L"--log";
-        return CmdOn(log);
+        if (argc == 2) {
+            return CmdOn(false);
+        }
+        if (argc == 3 && std::wstring(argv[2]) == L"--log") {
+            return CmdOn(true);
+        }
+        PrintUsage();
+        return 2;
     }
-    if (cmd == L"off") {
+    if (cmd == L"off" && argc == 2) {
         return CmdOff();
     }
-    if (cmd == L"status") {
+    if (cmd == L"status" && argc == 2) {
         return CmdStatus();
     }
-    if (cmd == L"autostart" && argc > 2) {
+    if (cmd == L"autostart" && argc == 3) {
         std::wstring value = argv[2];
         if (value == L"on") {
             return CmdAutostart(true);
@@ -614,7 +650,7 @@ int ConMain(int argc, wchar_t** argv) {
             return CmdAutostart(false);
         }
     }
-    if (cmd == L"log" && argc > 2) {
+    if (cmd == L"log" && argc == 3) {
         std::wstring value = argv[2];
         if (value == L"on") {
             return CmdLog(true);
@@ -623,7 +659,7 @@ int ConMain(int argc, wchar_t** argv) {
             return CmdLog(false);
         }
     }
-    if (cmd == L"theme" && argc > 2) {
+    if (cmd == L"theme" && argc == 3) {
         return CmdTheme(argv[2]);
     }
     PrintUsage();

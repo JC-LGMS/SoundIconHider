@@ -20,6 +20,10 @@ $tray = Find-Tray $root 'Shell_TrayWnd'
 if (-not $tray) { Write-Output 'BARRE INTROUVABLE'; exit 2 }
 
 $all = $tray.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+$systemButtons = @($all | Where-Object {
+  $_.Current.ClassName -eq 'SystemTray.OmniButtonCenter' -and
+  $_.Current.AutomationId -eq 'SystemTrayIcon'
+})
 $hits = @()
 foreach ($el in $all) {
   $name = $el.Current.Name
@@ -49,6 +53,11 @@ $visible = @($hits | Where-Object { -not $_.Offscreen -and $_.Bounds -ne '' -and
 if ($visible.Count -gt 0) {
   Write-Output ("VOLUME VISIBLE ({0} element(s))" -f $visible.Count)
   exit 0
+} elseif ($hits.Count -eq 0 -and $systemButtons.Count -gt 0) {
+  # Des icônes système existent mais aucune ne commence par "Volume" :
+  # langue de Windows non prise en charge (le nom accessible est localisé).
+  Write-Output 'LANGUE NON PRISE EN CHARGE (nom accessible Volume introuvable)'
+  exit 3
 } else {
   Write-Output 'VOLUME ABSENT'
   exit 1

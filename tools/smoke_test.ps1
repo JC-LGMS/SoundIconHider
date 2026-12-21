@@ -13,6 +13,7 @@ if (-not (Test-Path $Exe)) {
 
 $key = 'HKCU:\Software\SoundIconHider'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$backupFile = Join-Path $env:TEMP 'SoundIconHider-smoke-backup.clixml'
 $failures = 0
 
 function Check([bool]$cond, [string]$label) {
@@ -37,9 +38,37 @@ function Get-RunValue {
   return [string]$item.SoundIconHider
 }
 
+function Restore-Values($values) {
+  foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme))) {
+    $name = $pair[0]
+    $value = $pair[1]
+    if ($null -eq $value) {
+      Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue
+    } else {
+      Set-ItemProperty $key -Name $name -Value ([uint32]$value) -Type DWord
+    }
+  }
+  if ($null -eq $values.Run) {
+    Remove-ItemProperty $runKey -Name SoundIconHider -ErrorAction SilentlyContinue
+  } else {
+    Set-ItemProperty $runKey -Name SoundIconHider -Value ([string]$values.Run) -Type String
+  }
+}
+
+# Restaure une sauvegarde laissée par une exécution interrompue précédemment.
+if (Test-Path $backupFile) {
+  try {
+    Restore-Values (Import-Clixml $backupFile)
+  } catch {
+  }
+  Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
+}
+
 $origLog = Get-RegDword 'Log'
 $origTheme = Get-RegDword 'GuiTheme'
 $origRun = Get-RunValue
+[pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Run = $origRun } |
+  Export-Clixml -Path $backupFile
 
 try {
   $r = Invoke-Cli @('inconnu')
@@ -74,21 +103,15 @@ try {
   Check ($r.Code -eq 2) 'autostart invalide -> code 2'
   $r = Invoke-Cli @('log', 'peut-etre')
   Check ($r.Code -eq 2) 'log invalide -> code 2'
+  $r = Invoke-Cli @('on', 'foo')
+  Check ($r.Code -eq 2) 'on argument invalide -> code 2'
+  $r = Invoke-Cli @('on', '--log', 'extra')
+  Check ($r.Code -eq 2) 'on arguments en trop -> code 2'
+  $r = Invoke-Cli @('status', 'extra')
+  Check ($r.Code -eq 2) 'status argument en trop -> code 2'
 } finally {
-  foreach ($pair in @(@('Log', $origLog), @('GuiTheme', $origTheme))) {
-    $name = $pair[0]
-    $value = $pair[1]
-    if ($null -eq $value) {
-      Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue
-    } else {
-      Set-ItemProperty $key -Name $name -Value ([uint32]$value) -Type DWord
-    }
-  }
-  if ($null -eq $origRun) {
-    Remove-ItemProperty $runKey -Name SoundIconHider -ErrorAction SilentlyContinue
-  } else {
-    Set-ItemProperty $runKey -Name SoundIconHider -Value ([string]$origRun) -Type String
-  }
+  Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Run = $origRun })
+  Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }
 
 if ($failures -gt 0) {

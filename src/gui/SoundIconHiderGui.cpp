@@ -53,6 +53,7 @@ enum class LogSeverity { Normal, Warning, Error };
 
 struct Theme {
     bool dark = false;
+    bool highContrast = false;
     COLORREF accentBase = RGB(0, 103, 192);
     COLORREF bg = RGB(243, 243, 243);
     COLORREF card = RGB(255, 255, 255);
@@ -104,6 +105,8 @@ struct App {
     int dpi = 96;
     bool enabled = false;
     bool autostartWanted = false;
+    bool minimized = false;
+    unsigned minimizedTicks = 0;
     std::wstring lastAgentLog;
     std::wstring lastPayloadLog;
     std::wstring agentLogText;
@@ -241,6 +244,13 @@ bool SystemUsesDarkTheme() {
     return value == 0;
 }
 
+bool SystemHighContrast() {
+    HIGHCONTRASTW hc{};
+    hc.cbSize = sizeof(hc);
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) &&
+           (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
 COLORREF SystemAccentColor() {
     DWORD value = 0;
     DWORD size = sizeof(value);
@@ -264,10 +274,37 @@ COLORREF SystemAccentColor() {
     return RGB(0, 103, 192);
 }
 
-void BuildTheme(bool dark, COLORREF accentBase) {
+void BuildTheme(bool dark, COLORREF accentBase, bool highContrast) {
     Theme t;
     t.dark = dark;
+    t.highContrast = highContrast;
     t.accentBase = accentBase;
+    if (highContrast) {
+        // Palette système « Contraste élevé ».
+        t.bg = GetSysColor(COLOR_WINDOW);
+        t.card = t.bg;
+        t.border = GetSysColor(COLOR_WINDOWFRAME);
+        t.text = GetSysColor(COLOR_WINDOWTEXT);
+        t.muted = t.text;
+        t.accent = GetSysColor(COLOR_HIGHLIGHT);
+        t.onAccent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        t.green = t.text;
+        t.logText = t.text;
+        t.agent = GetSysColor(COLOR_HIGHLIGHT);
+        t.payload = GetSysColor(COLOR_HIGHLIGHT);
+        t.agentBg = t.bg;
+        t.payloadBg = t.bg;
+        t.errorText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        t.errorBg = GetSysColor(COLOR_HIGHLIGHT);
+        t.warnText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        t.warnBg = GetSysColor(COLOR_HIGHLIGHT);
+        t.switchOff = GetSysColor(COLOR_BTNFACE);
+        t.switchOffBorder = GetSysColor(COLOR_BTNTEXT);
+        t.switchKnob = GetSysColor(COLOR_BTNTEXT);
+        g.theme = t;
+        g.themeReady = true;
+        return;
+    }
     // En thème sombre, l'accent système est éclairci pour rester lisible.
     t.accent = dark ? MixColor(accentBase, RGB(255, 255, 255), 22)
                     : accentBase;
@@ -322,13 +359,15 @@ bool ComputeTheme() {
         mode = 0;
     }
     const bool dark = mode == 2 || (mode == 0 && SystemUsesDarkTheme());
+    const bool highContrast = SystemHighContrast();
     const COLORREF accentBase = SystemAccentColor();
     const bool changed = !g.themeReady || g.themeMode != mode ||
                          g.theme.dark != dark ||
+                         g.theme.highContrast != highContrast ||
                          g.theme.accentBase != accentBase;
     g.themeMode = mode;
     if (changed) {
-        BuildTheme(dark, accentBase);
+        BuildTheme(dark, accentBase, highContrast);
     }
     return changed;
 }
@@ -408,20 +447,32 @@ bool RunEntryExists() {
                         &type, nullptr, &size) == ERROR_SUCCESS;
 }
 
-bool SetAutostart(bool enable) {
-    if (!enable) {
-        LONG res = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
-        return res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND;
-    }
-    const std::wstring agent = ModulePath(L"SoundIconHiderAgent.exe");
-    if (GetFileAttributesW(agent.c_str()) == INVALID_FILE_ATTRIBUTES) {
+bool RunCliWait(const wchar_t* args) {
+    const std::wstring exe = ModulePath(L"SoundIconHider.exe");
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return false;
     }
-    const std::wstring cmd = L"\"" + agent + L"\"";
-    return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ,
-                           cmd.c_str(),
-                           static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))) ==
-           ERROR_SUCCESS;
+    std::wstring cmd = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
+    DWORD code = 1;
+    if (wait == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &code);
+    }
+    CloseHandle(pi.hProcess);
+    return wait == WAIT_OBJECT_0 && code == 0;
+}
+
+bool SetAutostart(bool enable) {
+    // Réutilise la commande CLI (même logique et même contrôle de l'agent).
+    return RunCliWait(enable ? L"autostart on" : L"autostart off");
 }
 
 StatusInfo ReadStatus() {
@@ -1213,13 +1264,21 @@ void OnTimer() {
         SetAutostart(g.autostartWanted);
         InvalidateRect(g.autostart, nullptr, TRUE);
     }
-    RefreshTheme();
-    Refresh();
     if (failed) {
         ShowError(code == 1
                       ? L"L'opération n'a pas abouti (icône non masquée ou restauration non confirmée). Consultez les journaux."
                       : L"Erreur : fichiers manquants ou clé de démarrage inaccessible. Consultez les journaux.");
     }
+    // Fenêtre minimisée : ne rafraîchit l'état que toutes les 2 s.
+    if (!failed && IsIconic(g.window)) {
+        if (++g.minimizedTicks % 4 != 0) {
+            return;
+        }
+    } else {
+        g.minimizedTicks = 0;
+    }
+    RefreshTheme();
+    Refresh();
 }
 
 void Layout(int width, int height) {
@@ -1401,8 +1460,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         PaintWindow(hwnd);
         return 0;
     case WM_SIZE:
-        if (wParam != SIZE_MINIMIZED) {
+        if (wParam == SIZE_MINIMIZED) {
+            g.minimized = true;
+        } else {
+            const bool wasMinimized = g.minimized;
+            g.minimized = false;
+            g.minimizedTicks = 0;
             Layout(LOWORD(lParam), HIWORD(lParam));
+            if (wasMinimized) {
+                RefreshTheme();
+                Refresh();
+            }
         }
         return 0;
     case WM_DPICHANGED: {

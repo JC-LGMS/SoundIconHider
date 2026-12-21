@@ -117,9 +117,17 @@ DWORD ReadRegDword(const wchar_t* name, DWORD defaultValue) {
     return value;
 }
 
-void WriteRegDword(const wchar_t* name, DWORD value) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD, &value,
-                    sizeof(value));
+bool WriteRegDword(const wchar_t* name, DWORD value) {
+    const LONG res = RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name,
+                                     REG_DWORD, &value, sizeof(value));
+    if (res != ERROR_SUCCESS) {
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            Log(L"Échec d'écriture registre %s (err=%ld)", name, res);
+        }
+        return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,8 +135,8 @@ void WriteRegDword(const wchar_t* name, DWORD value) {
 // ---------------------------------------------------------------------------
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_hookDone{false};
+std::atomic<bool> g_hookUnsupported{false};
 std::mutex g_hookMutex;
-bool g_hookUnsupported = false;  // protégé par g_hookMutex
 
 // Écritures différées hors du loader lock (notification de chargement DLL).
 std::mutex g_pendingMutex;
@@ -249,12 +257,6 @@ FrameworkElement FindChildByClassName(FrameworkElement element,
                                       PCWSTR className) {
     return EnumChildElements(element, [className](FrameworkElement child) {
         return winrt::get_class_name(child) == className;
-    });
-}
-
-FrameworkElement FindChildPanel(FrameworkElement element) {
-    return EnumChildElements(element, [](FrameworkElement child) {
-        return !!child.try_as<Controls::Panel>();
     });
 }
 
@@ -713,7 +715,7 @@ VOID NTAPI DllNotificationCallback(ULONG reason,
 
 void HookSystemTray(HMODULE module, bool early) {
     std::lock_guard<std::mutex> lock(g_hookMutex);
-    if (g_hookDone.load() || g_hookUnsupported) {
+    if (g_hookDone.load() || g_hookUnsupported.load()) {
         return;
     }
 
@@ -725,7 +727,7 @@ void HookSystemTray(HMODULE module, bool early) {
 
     if (timeDateStamp != kExpectedTimeDateStamp ||
         sizeOfImage != kExpectedSizeOfImage) {
-        g_hookUnsupported = true;
+        g_hookUnsupported.store(true);
         QueueLog(L"SystemTray.dll non prise en charge (timestamp %08X, taille %X)",
                  timeDateStamp, sizeOfImage);
         return;
@@ -733,7 +735,7 @@ void HookSystemTray(HMODULE module, bool early) {
 
     BYTE* target = reinterpret_cast<BYTE*>(module) + kIconViewCtorRva;
     if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
-        g_hookUnsupported = true;
+        g_hookUnsupported.store(true);
         QueueLog(L"Prologue inattendu à RVA %X", kIconViewCtorRva);
         return;
     }
@@ -787,7 +789,9 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
                 PostReapply();
             }
 
-            WaitForSingleObject(event, 250);
+            const bool hookPending =
+                !g_hookDone.load() && !g_hookUnsupported.load();
+            WaitForSingleObject(event, hookPending ? 250 : 2000);
             CloseHandle(event);
             RegCloseKey(key);
         } else {
@@ -818,6 +822,7 @@ DWORD WINAPI InitThread(LPVOID) {
     MH_STATUS status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {
         Log(L"MH_Initialize a échoué: %d", static_cast<int>(status));
+        g_hookUnsupported.store(true);
         return 0;
     }
 

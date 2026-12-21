@@ -65,14 +65,19 @@ def render(size, preview=False):
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-big = render(1024)
-big.save(ROOT / "assets" / "appicon.png")
+def main():
+    big = render(1024)
+    big.save(ROOT / "assets" / "appicon.png")
 
-rendered = [render(s) for s in SIZES]
-rendered[-1].save(
-    ROOT / "src" / "SoundIconHider.ico",
-    format="ICO",
-    sizes=[(s, s) for s in SIZES],
-    append_images=rendered[:-1],
-)
-print("OK", ROOT / "assets" / "appicon.png", ROOT / "src" / "SoundIconHider.ico")
+    rendered = [render(s) for s in SIZES]
+    rendered[-1].save(
+        ROOT / "src" / "SoundIconHider.ico",
+        format="ICO",
+        sizes=[(s, s) for s in SIZES],
+        append_images=rendered[:-1],
+    )
+    print("OK", ROOT / "assets" / "appicon.png", ROOT / "src" / "SoundIconHider.ico")
+
+
+if __name__ == "__main__":
+    main()

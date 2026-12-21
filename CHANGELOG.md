@@ -37,6 +37,54 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Corrections du second audit
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — redémarrage forcé d'explorer** : l'agent ne redémarre plus
+  explorer que s'il a démarré depuis moins de 2 minutes (cas logon) ; sinon il
+  journalise un avertissement (`restart explorer ignore...`, surligné en
+  orange dans l'interface) et laisse l'utilisateur relancer explorer, sans
+  fermer ses fenêtres ouvertes.
+- ⚠️ **Corrigé — surveillance payload à 4 Hz permanente** : le timeout de
+  `SettingsWatcherThread` reste à 250 ms uniquement tant que le hook n'est pas
+  décidé, puis repasse à 2 s ; `g_hookUnsupported` est atomique et
+  `MH_Initialize` en échec le positionne.
+- ⚠️ **Corrigé — échecs d'écriture registre ignorés** : `WriteRegDword`
+  renvoie un booléen et journalise une fois `Échec d'écriture registre ...`
+  (ligne rouge dans l'interface).
+- ⚠️ **Corrigé — contraste élevé ignoré** : détection `SPI_GETHIGHCONTRAST`,
+  palette système (`GetSysColor`) appliquée automatiquement (fenêtre, cartes,
+  accents, erreurs/avertissements, interrupteurs).
+- ⚠️ **Corrigé — arguments CLI laxistes** : `on` n'accepte que `on` ou
+  `on --log` ; `off`, `status`, `autostart`, `log`, `theme` refusent les
+  arguments en trop (usage + code 2).
+- ⚠️ **Corrigé — polling GUI même minimisée** : rafraîchissement toutes les
+  2 s quand la fenêtre est minimisée, immédiat au retour à l'état normal.
+- ⚠️ **Corrigé — test de fumée non résilient** : sauvegarde `Log`, `GuiTheme`
+  et clé Run dans un fichier temporaire restauré au démarrage suivant en cas
+  d'interruption brutale ; 3 tests d'arguments invalides ajoutés (19 au
+  total) ; workflow GitHub Actions `.github\workflows\build.yml` (build +
+  smoke test).
+- ⚠️ **Corrigé — helpers autostart dupliqués** : la GUI appelle désormais
+  `SoundIconHider.exe autostart on|off` via `RunCliWait` au lieu de réécrire
+  la clé Run elle-même.
+- ⚠️ **Corrigé — fonction morte** : `FindChildPanel` supprimée du payload.
+- ⚠️ **Corrigé — `tools\make_icon.py` s'exécutait à l'import** : génération
+  déplacée dans `main()` sous `if __name__ == "__main__"`.
+- ⚠️ **Corrigé — `check_volume_icon.ps1` faux négatif en langue non gérée** :
+  sortie dédiée `LANGUE NON PRISE EN CHARGE` (code 3) au lieu de
+  `VOLUME ABSENT`.
+- ⚠️ **Corrigé — documentation** : risque résiduel du hook sous loader lock
+  et code 3 du script UIA ajoutés aux limites du README.
+
+### Tests
+
+- Build OK (`build.cmd`), `tools\smoke_test.ps1` : 19 vérifications OK.
+- Vérification du thème haut contraste et de la garde de redémarrage
+  d'explorer par revue de code (non testées dynamiquement avec un thème
+  Contraste élevé / un explorer ancien sur cette session).
+
 ## 2026-12-21 — Corrections d'audit
 
 ### ⚠️ Erreurs et problèmes

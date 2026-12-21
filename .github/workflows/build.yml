@@ -1,0 +1,19 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilation
+        shell: cmd
+        run: build.cmd
+
+      - name: Smoke test CLI
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test.ps1
