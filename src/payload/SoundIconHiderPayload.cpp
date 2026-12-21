@@ -21,9 +21,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -61,14 +63,35 @@ constexpr BYTE kCtorSignature[] = {
     0x6C, 0x24, 0xC9, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00,
 };
 
+// Signature de ITaskbarButton::get_MinScalableWidth (TaskListButton) dans
+// Taskbar.View.dll 2610.27000.0 : utilisée pour réduire la largeur minimale
+// des boutons d'applications (mode icônes seules).
+constexpr BYTE kMinScalableWidthSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48,
+    0x8B, 0xFA, 0x48, 0x8B, 0xD9, 0x48, 0x8D, 0x81, 0xCC, 0x03, 0x00,
+    0x00, 0xB9, 0xEC, 0x03, 0x00, 0x00, 0x48, 0x85, 0xDB, 0x48,
+};
+
+// Signature de TaskListButton::UpdateVisualStates (Taskbar.View.dll
+// 2610.27000.0) : point d'accroche pour réduire les boutons d'applications.
+constexpr BYTE kUpdateVisualStatesSignature[] = {
+    0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x70, 0x18,
+    0x48, 0x89, 0x78, 0x20, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56,
+    0x41, 0x57, 0x48, 0x8D, 0x68, 0xA1, 0x48, 0x81, 0xEC, 0x00,
+};
+
 enum class TrayIconKind { Unknown, Volume, Network, Battery };
 constexpr DWORD kIconVolume = 1;
 constexpr DWORD kIconNetwork = 2;
 constexpr DWORD kIconBattery = 4;
 constexpr DWORD kIconsDefault = kIconVolume;
+// Largeur (DIP) des boutons d'applications en mode compact (icônes seules) :
+// identique aux boutons épinglés (SmallTaskbarButtonExtent).
+constexpr DWORD kTaskbarCompactWidth = 32;
 
 using sih::kRegSubKey;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
+constexpr wchar_t kTaskbarModule[] = L"Taskbar.View.dll";
 constexpr ULONGLONG kMaxLogFileBytes = 2ULL << 20;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
@@ -159,9 +182,21 @@ bool WriteRegDword(const wchar_t* name, DWORD value) {
 // ---------------------------------------------------------------------------
 std::atomic<bool> g_enabled{false};
 std::atomic<DWORD> g_hideIcons{kIconsDefault};
+// 0 = largeur Windows par défaut ; 1 = boutons d'applications compacts
+// (icônes seules, largeur kTaskbarCompactWidth).
+std::atomic<DWORD> g_taskbarCompact{0};
 std::atomic<bool> g_hookDone{false};
 std::atomic<bool> g_hookUnsupported{false};
 std::mutex g_hookMutex;
+std::atomic<bool> g_taskbarHookDone{false};
+std::atomic<bool> g_taskbarHookUnsupported{false};
+std::mutex g_taskbarHookMutex;
+
+DWORD CurrentTaskbarCompactWidth() {
+    return (g_enabled.load() && g_taskbarCompact.load()) != 0
+               ? kTaskbarCompactWidth
+               : 0;
+}
 
 // Écritures différées hors du loader lock (notification de chargement DLL).
 std::mutex g_pendingMutex;
@@ -851,6 +886,7 @@ using LdrDllNotificationCallback = VOID(NTAPI*)(ULONG, const LDR_DLL_NOTIFICATIO
 using LdrRegisterDllNotification_t = LONG(NTAPI*)(ULONG, LdrDllNotificationCallback, PVOID, PVOID*);
 
 void HookSystemTray(HMODULE module, bool early);
+void HookTaskbarView(HMODULE module, bool early);
 
 VOID NTAPI DllNotificationCallback(ULONG reason,
                                    const LDR_DLL_NOTIFICATION_DATA_T* data,
@@ -864,21 +900,24 @@ VOID NTAPI DllNotificationCallback(ULONG reason,
         return;
     }
     std::wstring_view name(baseName->Buffer, baseName->Length / sizeof(wchar_t));
-    if (_wcsicmp(std::wstring(name).c_str(), kTargetModule) == 0) {
+    const std::wstring moduleName(name);
+    if (_wcsicmp(moduleName.c_str(), kTargetModule) == 0) {
         HookSystemTray(static_cast<HMODULE>(data->Loaded.DllBase), true);
+    } else if (_wcsicmp(moduleName.c_str(), kTaskbarModule) == 0) {
+        HookTaskbarView(static_cast<HMODULE>(data->Loaded.DllBase), true);
     }
 }
 
-// Recherche la signature du constructeur IconView::IconView(void) dans les
-// sections exécutables du module ; renvoie nullptr si absente ou ambiguë.
-BYTE* FindIconViewCtor(HMODULE module, int& matches) {
-    matches = 0;
+// Recherche toutes les occurrences d'une signature dans les sections
+// exécutables du module.
+template <size_t N>
+std::vector<BYTE*> FindSignatures(HMODULE module, const BYTE (&signature)[N]) {
+    std::vector<BYTE*> found;
     const BYTE* base = reinterpret_cast<const BYTE*>(module);
     auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
     const DWORD sizeOfImage = nt->OptionalHeader.SizeOfImage;
-    BYTE* found = nullptr;
     for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
         if ((section->Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) {
             continue;
@@ -893,22 +932,34 @@ BYTE* FindIconViewCtor(HMODULE module, int& matches) {
         if (size > sizeOfImage - va) {
             size = sizeOfImage - va;
         }
-        if (size < sizeof(kCtorSignature)) {
+        if (size < N) {
             continue;
         }
         BYTE* start = const_cast<BYTE*>(base) + va;
-        BYTE* last = start + size - sizeof(kCtorSignature);
+        BYTE* last = start + size - N;
         for (BYTE* p = start; p <= last; ++p) {
-            if (memcmp(p, kCtorSignature, sizeof(kCtorSignature)) == 0) {
-                ++matches;
-                found = p;
-                if (matches > 1) {
-                    return nullptr;
-                }
+            if (memcmp(p, signature, N) == 0) {
+                found.push_back(p);
             }
         }
     }
-    return matches == 1 ? found : nullptr;
+    return found;
+}
+
+template <size_t N>
+BYTE* FindUniqueSignature(HMODULE module, const BYTE (&signature)[N],
+                          int& matches) {
+    std::vector<BYTE*> found = FindSignatures(module, signature);
+    matches = static_cast<int>(found.size());
+    return found.size() == 1 ? found.front() : nullptr;
+}
+
+BYTE* FindIconViewCtor(HMODULE module, int& matches) {
+    return FindUniqueSignature(module, kCtorSignature, matches);
+}
+
+BYTE* FindMinScalableWidth(HMODULE module, int& matches) {
+    return FindUniqueSignature(module, kMinScalableWidthSignature, matches);
 }
 
 void HookSystemTray(HMODULE module, bool early) {
@@ -962,6 +1013,256 @@ void HookSystemTray(HMODULE module, bool early) {
 }
 
 // ---------------------------------------------------------------------------
+// Boutons de la barre des tâches compacts : ITaskbarButton::get_MinScalableWidth
+// (TaskListButton) dans Taskbar.View.dll.
+// ---------------------------------------------------------------------------
+using GetMinScalableWidth_t = HRESULT(WINAPI*)(void*, float*);
+GetMinScalableWidth_t g_getMinScalableWidthOriginal = nullptr;
+
+HRESULT WINAPI MinScalableWidthHook(void* pThis, float* minWidth) {
+    const HRESULT hr = g_getMinScalableWidthOriginal(pThis, minWidth);
+    if (SUCCEEDED(hr) && minWidth && *minWidth > 0.0f) {
+        const DWORD width = CurrentTaskbarCompactWidth();
+        if (width != 0 && *minWidth > static_cast<float>(width)) {
+            *minWidth = static_cast<float>(width);
+        }
+    }
+    return hr;
+}
+
+using UpdateVisualStates_t = void(WINAPI*)(void*);
+UpdateVisualStates_t g_updateVisualStatesOriginal = nullptr;
+
+FrameworkElement ElementFromImplementation(void* pThis) {
+    try {
+        if (pThis) {
+            FrameworkElement element = nullptr;
+            ((IUnknown**)pThis)[1]->QueryInterface(
+                winrt::guid_of<FrameworkElement>(), winrt::put_abi(element));
+            return element;
+        }
+    } catch (...) {
+    }
+    return nullptr;
+}
+
+struct TaskbarButtonEntry {
+    winrt::weak_ref<FrameworkElement> button;
+    winrt::weak_ref<FrameworkElement> label;
+    bool originalWidthKnown = false;
+    double originalWidth = std::numeric_limits<double>::quiet_NaN();
+    bool originalLabelVisibilityKnown = false;
+    Visibility originalLabelVisibility = Visibility::Visible;
+};
+
+// Accédé uniquement sur le thread XAML de la barre des tâches.
+std::vector<TaskbarButtonEntry> g_taskbarButtons;
+Core::CoreDispatcher g_taskbarDispatcher{nullptr};
+std::mutex g_taskbarDispatcherMutex;
+
+TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
+    g_taskbarButtons.erase(
+        std::remove_if(g_taskbarButtons.begin(), g_taskbarButtons.end(),
+                       [](const TaskbarButtonEntry& e) {
+                           return !e.button.get();
+                       }),
+        g_taskbarButtons.end());
+    for (auto& entry : g_taskbarButtons) {
+        if (entry.button.get() == button) {
+            return &entry;
+        }
+    }
+    if (!create) {
+        return nullptr;
+    }
+    TaskbarButtonEntry entry;
+    entry.button = winrt::make_weak(button);
+    try {
+        entry.originalWidth = button.Width();
+        entry.originalWidthKnown = true;
+        if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
+            if (auto label = FindChildByName(iconPanel, L"LabelControl")) {
+                entry.label = winrt::make_weak(label);
+                entry.originalLabelVisibility = label.Visibility();
+                entry.originalLabelVisibilityKnown = true;
+            }
+        }
+        if (auto dispatcher = button.Dispatcher()) {
+            std::lock_guard<std::mutex> lock(g_taskbarDispatcherMutex);
+            if (!g_taskbarDispatcher) {
+                g_taskbarDispatcher = dispatcher;
+            }
+        }
+    } catch (...) {
+    }
+    g_taskbarButtons.push_back(entry);
+    return &g_taskbarButtons.back();
+}
+
+void ApplyTaskbarEntry(TaskbarButtonEntry& entry, DWORD target) {
+    auto button = entry.button.get();
+    if (!button) {
+        return;
+    }
+    FrameworkElement label = nullptr;
+    if (auto existing = entry.label.get()) {
+        label = existing;
+    } else if (!entry.originalLabelVisibilityKnown) {
+        try {
+            if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
+                if (auto found = FindChildByName(iconPanel, L"LabelControl")) {
+                    label = found;
+                    entry.label = winrt::make_weak(found);
+                    entry.originalLabelVisibility = found.Visibility();
+                    entry.originalLabelVisibilityKnown = true;
+                }
+            }
+        } catch (...) {
+        }
+    }
+    if (target > 0) {
+        if (label && label.Visibility() != Visibility::Collapsed) {
+            label.Visibility(Visibility::Collapsed);
+        }
+        const double width = static_cast<double>(target);
+        if (button.Width() != width) {
+            button.Width(width);
+        }
+        return;
+    }
+    // Retour à la largeur Windows d'origine.
+    if (entry.originalWidthKnown) {
+        const double original = entry.originalWidth;
+        if (std::isnan(original)) {
+            if (!std::isnan(button.Width())) {
+                button.Width(std::numeric_limits<double>::quiet_NaN());
+            }
+        } else if (button.Width() != original) {
+            button.Width(original);
+        }
+    }
+    if (label && entry.originalLabelVisibilityKnown &&
+        label.Visibility() != entry.originalLabelVisibility) {
+        label.Visibility(entry.originalLabelVisibility);
+    }
+}
+
+void ReapplyTaskbarButtonsOnUIThread() {
+    const DWORD target = CurrentTaskbarCompactWidth();
+    for (auto& entry : g_taskbarButtons) {
+        try {
+            ApplyTaskbarEntry(entry, target);
+        } catch (...) {
+        }
+    }
+}
+
+void PostTaskbarReapply() {
+    Core::CoreDispatcher dispatcher{nullptr};
+    {
+        std::lock_guard<std::mutex> lock(g_taskbarDispatcherMutex);
+        dispatcher = g_taskbarDispatcher;
+    }
+    if (!dispatcher) {
+        return;
+    }
+    try {
+        auto action = dispatcher.TryRunAsync(
+            Core::CoreDispatcherPriority::Normal,
+            []() { ReapplyTaskbarButtonsOnUIThread(); });
+        (void)action;
+    } catch (...) {
+    }
+}
+
+void WINAPI UpdateVisualStatesHook(void* pThis) {
+    g_updateVisualStatesOriginal(pThis);
+    try {
+        FrameworkElement button = ElementFromImplementation(pThis);
+        if (!button) {
+            return;
+        }
+        TaskbarButtonEntry* entry = FindTaskbarEntry(button, true);
+        if (entry) {
+            ApplyTaskbarEntry(*entry, CurrentTaskbarCompactWidth());
+        }
+    } catch (...) {
+    }
+}
+
+void HookTaskbarView(HMODULE module, bool) {
+    std::lock_guard<std::mutex> lock(g_taskbarHookMutex);
+    if (g_taskbarHookDone.load() || g_taskbarHookUnsupported.load()) {
+        return;
+    }
+
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(module);
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(
+        reinterpret_cast<BYTE*>(module) + dos->e_lfanew);
+    const DWORD timeDateStamp = nt->FileHeader.TimeDateStamp;
+    const DWORD sizeOfImage = nt->OptionalHeader.SizeOfImage;
+
+    int matches = 0;
+    BYTE* target = FindMinScalableWidth(module, matches);
+    if (!target) {
+        g_taskbarHookUnsupported.store(true);
+        QueueLog(T(L"Signature MinScalableWidth introuvable ou ambiguë dans Taskbar.View.dll (%d occurrence(s), timestamp %08X, taille %X)",
+                   L"MinScalableWidth signature not found or ambiguous in Taskbar.View.dll (%d match(es), timestamp %08X, size %X)"),
+                 matches, timeDateStamp, sizeOfImage);
+        return;
+    }
+
+    MH_STATUS status = MH_CreateHook(
+        target, reinterpret_cast<LPVOID>(&MinScalableWidthHook),
+        reinterpret_cast<LPVOID*>(&g_getMinScalableWidthOriginal));
+    if (status != MH_OK) {
+        QueueLog(T(L"MH_CreateHook MinScalableWidth a échoué: %d",
+                   L"MH_CreateHook MinScalableWidth failed: %d"),
+                 static_cast<int>(status));
+        return;
+    }
+    status = MH_EnableHook(target);
+    if (status != MH_OK) {
+        MH_RemoveHook(target);
+        QueueLog(T(L"MH_EnableHook MinScalableWidth a échoué: %d",
+                   L"MH_EnableHook MinScalableWidth failed: %d"),
+                 static_cast<int>(status));
+        return;
+    }
+    g_taskbarHookDone.store(true);
+    QueueLog(T(L"Hook MinScalableWidth installé (%p, RVA %X, compact=%lu)",
+               L"Hook MinScalableWidth installed (%p, RVA %X, compact=%lu)"),
+             target,
+             static_cast<DWORD>(target - reinterpret_cast<BYTE*>(module)),
+             g_taskbarCompact.load());
+
+    int uvMatches = 0;
+    BYTE* updateVisualStates =
+        FindUniqueSignature(module, kUpdateVisualStatesSignature, uvMatches);
+    if (updateVisualStates) {
+        MH_STATUS uvStatus = MH_CreateHook(
+            updateVisualStates, reinterpret_cast<LPVOID>(&UpdateVisualStatesHook),
+            reinterpret_cast<LPVOID*>(&g_updateVisualStatesOriginal));
+        if (uvStatus == MH_OK) {
+            uvStatus = MH_EnableHook(updateVisualStates);
+            if (uvStatus != MH_OK) {
+                MH_RemoveHook(updateVisualStates);
+            }
+        }
+        QueueLog(T(L"Hook UpdateVisualStates %s (%p, RVA %X)",
+                   L"Hook UpdateVisualStates %s (%p, RVA %X)"),
+                 uvStatus == MH_OK ? L"installé" : L"échec",
+                 updateVisualStates,
+                 static_cast<DWORD>(updateVisualStates -
+                                    reinterpret_cast<BYTE*>(module)));
+    } else {
+        QueueLog(T(L"Signature UpdateVisualStates introuvable ou ambiguë (%d occurrence(s))",
+                   L"UpdateVisualStates signature not found or ambiguous (%d match(es))"),
+                 uvMatches);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Surveillance de HKCU\Software\SoundIconHider\Enabled
 // ---------------------------------------------------------------------------
 DWORD WINAPI SettingsWatcherThread(LPVOID) {
@@ -981,9 +1282,16 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
             const DWORD hideIcons =
                 ReadRegDword(L"HideIcons", kIconsDefault) & 7;
             const DWORD previousIcons = g_hideIcons.exchange(hideIcons);
+            const DWORD taskbarCompact = ReadRegDword(L"TaskbarCompact", 0);
+            const DWORD previousCompact =
+                g_taskbarCompact.exchange(taskbarCompact);
             DWORD kick = ReadRegDword(L"Kick", 0);
             if (previous != enabled) {
                 Log(L"Enabled -> %d", enabled ? 1 : 0);
+            }
+            if (previousCompact != taskbarCompact) {
+                Log(L"TaskbarCompact -> %lu", taskbarCompact);
+                PostTaskbarReapply();
             }
             // Kick : l'agent demande de republier AppliedPid (payload déjà
             // chargé au moment où il a détecté explorer).
@@ -991,6 +1299,9 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
                 kick != lastKick) {
                 lastKick = kick;
                 PostReapply();
+            }
+            if (previous != enabled || previousCompact != taskbarCompact) {
+                PostTaskbarReapply();
             }
 
             const bool hookPending =
@@ -1016,8 +1327,10 @@ DWORD WINAPI InitThread(LPVOID) {
     g_logEnabled.store(ReadRegDword(L"Log", 0) != 0);
     g_enabled.store(ReadRegDword(L"Enabled", 0) != 0);
     g_hideIcons.store(ReadRegDword(L"HideIcons", kIconsDefault) & 7);
-    Log(L"Init (enabled=%d, icons=%lu)", g_enabled.load() ? 1 : 0,
-        g_hideIcons.load());
+    g_taskbarCompact.store(ReadRegDword(L"TaskbarCompact", 0));
+    Log(L"Init (enabled=%d, icons=%lu, taskbarCompact=%lu)",
+        g_enabled.load() ? 1 : 0, g_hideIcons.load(),
+        g_taskbarCompact.load());
 
     // Si SystemTray.dll est déjà chargé, les icônes existent peut-être déjà :
     // le hook sera posé trop tard pour elles (l'agent s'en aperçoit via
@@ -1043,6 +1356,9 @@ DWORD WINAPI InitThread(LPVOID) {
         ldrRegister(0, &DllNotificationCallback, nullptr, &cookie);
     }
 
+    if (HMODULE module = GetModuleHandleW(kTaskbarModule)) {
+        HookTaskbarView(module, false);
+    }
     if (HMODULE module = GetModuleHandleW(kTargetModule)) {
         HookSystemTray(module, false);
     }

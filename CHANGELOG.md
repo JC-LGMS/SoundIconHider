@@ -23,7 +23,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
   session en cours, mais plus automatiquement au prochain logon tant que
   l'agent n'est pas relancé.
-- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 (Windows 11 26H2, build 26300.10253) et détecte le constructeur par signature ; avec une autre version, le hook refuse de s'installer et les icônes ne sont pas masquées.
+- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 et `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) et détecte les fonctions par signature ; avec une autre version, le hook concerné refuse de s'installer (masquage ou mode compact indisponible).
 - ⚠️ **Antivirus/EDR** : l'injection de DLL dans `explorer.exe` peut être
   signalée (comportement de type injecteur générique).
 - ⚠️ **Recompilation** : `SoundIconHiderGui.exe` et `SoundIconHiderAgent.exe`
@@ -37,6 +37,82 @@ Toutes les dates sont au format AAAA-MM-JJ.
   tooltip standard de Windows (fond clair même avec le thème sombre de
   l'application) et s'affiche au survol ; texte accessible du bouton défini
   pour les lecteurs d'écran.
+- ⚠️ **Barre des tâches compacte** : largeur fixe 32 DIP (icônes seules),
+  active uniquement quand le masquage est activé (`on`), non testée sur barre
+  des tâches verticale ou secondaire (multi-écrans).
+
+## 2026-12-22 — Version 1.2.0 : barre des tâches compacte (icônes seules)
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — crash de la barre des tâches avec la surcharge des ressources
+  XAML** : la première implémentation remplaçait les ressources
+  `MediumTaskbarButtonExtent`, `SmallTaskbarButtonExtent`,
+  `MediumTaskbarLabeledButtonMinWidth/MaxWidth` et
+  `SmallTaskbarLabeledButtonMinWidth` via un hook sur
+  `ResourceDictionary::Lookup`. Si la largeur seule fonctionnait, la surcharge
+  de `MediumTaskbarLabeledButtonMaxWidth` provoquait une boucle de crash
+  d'explorer (`Windows.UI.Xaml.dll`, code `0xc000027b`, toutes les ~5 s). →
+  approche abandonnée : le payload accroche `TaskListButton::UpdateVisualStates`
+  et agit directement sur l'élément XAML (largeur `Width=32` DIP et
+  `LabelControl` masqué), avec mémorisation de l'état d'origine par bouton.
+  Vérifié stable et réversible à chaud (`compact off/on`, `off`/`on`).
+- ⚠️ **Corrigé — restauration incomplète lors d'un changement à chaud** : un
+  simple retour à la largeur par défaut ne restaurait pas les libellés ni les
+  largeurs d'origine. → chaque bouton mémorise sa largeur (`Width` d'origine)
+  et la visibilité d'origine de son `LabelControl`, restaurées par
+  `ReapplyTaskbarButtonsOnUIThread` (thread XAML via `CoreDispatcher`) ;
+  `off` restaure aussi la barre des tâches.
+- ⚠️ **Corrigé — pied de fenêtre tronqué** : l'ajout d'une ligne dans la carte
+  Apparence dépassait la hauteur minimale (780 DIP externes, ~749 DIP
+  clients). → hauteur minimale portée à 810 DIP et hauteur par défaut à
+  860 DIP ; lignes d'options compactées à 56 DIP ; capture vérifiée (pied
+  complet : À propos, v1.2.0, ?, Installer).
+- ⚠️ **Limite — compatibilité `Taskbar.View.dll`** : les signatures de
+  `ITaskbarButton::get_MinScalableWidth` (RVA `0x121900`) et
+  `TaskListButton::UpdateVisualStates` (RVA `0x41B10`) sont propres à la
+  version 2610.27000.0 (build 26300.10253). En cas d'absence ou d'ambiguïté,
+  le hook compact n'est pas installé, journalisé, et les boutons restent
+  inchangés ; le masquage des icônes système continue de fonctionner.
+- ⚠️ **Limite — mode compact** : largeur fixe 32 DIP (identique aux boutons
+  épinglés), seuls les boutons des applications en cours avec libellé sont
+  réduits (les épinglés et Démarrer gardent leur taille Windows) ; actif
+  uniquement lorsque le masquage est activé (`on`) ; `compact off` ou `off`
+  restaure libellés et largeurs d'origine. Non testé : barre des tâches
+  verticale, barre secondaire d'un autre écran, libellés d'accessibilité après
+  réduction.
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur.
+
+### Nouveautés
+
+- **Barre des tâches compacte** : nouveau réglage `TaskbarCompact` (défaut 0),
+  commande CLI `compact on|off`, ligne `Barre des tâches : boutons compacts
+  (icônes seules)` dans `status`, interrupteur dans la carte **Apparence** de
+  l'interface (« Barre des tâches » / « Boutons compacts (icônes seules) »).
+- **Payload** : accroches MinHook dans `Taskbar.View.dll`
+  (`ITaskbarButton::get_MinScalableWidth` et
+  `TaskListButton::UpdateVisualStates`) avec détection automatique par
+  signature (32 octets, unique), suivi par bouton (`g_taskbarButtons`),
+  réapplication à chaud via le `CoreDispatcher` XAML et restauration sur
+  `compact off` ou `off`.
+- **Interface** : nouvelle ligne dans la carte Apparence, lignes d'options
+  compactées (56 DIP) et hauteur minimale ajustée (810 DIP) ; version 1.2.0.
+
+### Tests
+
+- CLI : `compact on/off/peut-etre` (codes 0/0/2), `status` ; captures de la
+  barre des tâches avant/après : libellés restaurés (`compact off`), icônes
+  seules (`compact on`), restauration par `off` puis réapplication par
+  `on --log`.
+- GUI : ligne « Barre des tâches » avec interrupteur (clic → `TaskbarCompact`
+  1 → 0 → 1, répercussion à chaud dans explorer), capture complète du pied de
+  fenêtre (v1.2.0, « ? », Installer).
+- Payload : journaux `TaskbarCompact -> 0/1`, hooks MinScalableWidth RVA
+  `121900` et UpdateVisualStates RVA `41B10` installés, aucune erreur XAML ni
+  redémarrage d'explorer pendant les bascules à chaud.
+- Non-régression : smoke test 49 vérifications OK, classifieur 32 cas OK,
+  `test_log_io` OK ; CI GitHub Actions (build + tests) exécutée sur le commit
+  poussé.
 
 ## 2026-12-21 — Version 1.1.1 : interface réorganisée, icônes sur les boutons, aide à l'installation
 

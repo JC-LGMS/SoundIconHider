@@ -21,24 +21,28 @@ any effect. This tool acts directly on the taskbar XAML UI.
 - CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
   `install`/`uninstall`, `version`), resident agent and automatic startup at
   sign-in.
-- Interface graphique réorganisée en cartes : **Masquage** (activation +
-  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons),
-  **Démarrage et alertes** (démarrage avec Windows + notification d'échec),
-  **Apparence** (thème + langue), **État** et **Journaux** ; état détaillé,
-  journaux Agent et Payload colorés (les erreurs et avertissements sont mis en
-  évidence), **noms de fichiers de journaux cliquables** (ouvre l'explorateur
-  sur le fichier) et **poubelle avec confirmation** pour vider les journaux,
-  panneau **« À propos »**, bouton **Installer / Désinstaller** dans
-  `%LOCALAPPDATA%\Programs\SoundIconHider` avec un **« ? » d'aide** (infobulle
-  expliquant l'installation), numéro de version centré en pied de fenêtre,
-  thème clair/sombre `Auto` ou manuel (avec palette système en mode Contraste
-  élevé) reprenant la couleur d'accentuation Windows, **langue française ou
-  anglaise** (`Auto` suit Windows, choix manuel `FR`/`EN`), adaptation aux
-  écrans de DPI différents, mémorisation de la position et de la taille de la
-  fenêtre.
-- Automatic `SystemTray.dll` detection by signature (no hard-coded RVA or
-  `TimeDateStamp`) and a system notification when masking fails (can be
-  disabled, `Notify`).
+- Graphical interface reorganised into cards: **Masking** (enable switch +
+  Volume / Network / Battery selection with icons on the buttons), **Startup
+  and alerts** (Start with Windows + failure notification), **Appearance**
+  (theme + language + taskbar buttons), **Status** and **Logs**; detailed
+  status, colour-coded Agent and Payload logs (errors and warnings are
+  highlighted), **clickable log file names** (opens Explorer with the file
+  selected) and a **trash button with confirmation** to clear application
+  logs, an **About** panel, an **Install / Uninstall** button into
+  `%LOCALAPPDATA%\Programs\SoundIconHider` with a **help “?”** (tooltip
+  explaining installation), version number centred at the bottom of the
+  window, light/dark `Auto` or manual theme (using the system palette in High
+  Contrast mode) following the Windows accent colour, **French or English
+  UI** (`Auto` follows Windows, manual `FR`/`EN`), mixed-DPI monitor support,
+  and window position/size persistence.
+- **Compact taskbar** (`compact on|off`, `TaskbarCompact`): running
+  application buttons (with labels) are reduced to a single-icon width
+  (32 DIP) and their label is hidden; pinned buttons and Start keep their
+  Windows size. Applied live without restarting explorer, active while
+  masking is enabled (`on`), restored by `off`.
+- Automatic `SystemTray.dll` and `Taskbar.View.dll` detection by signature (no
+  hard-coded RVA or `TimeDateStamp`) and a system notification when masking
+  fails (can be disabled, `Notify`).
 - Full French/English localisation: UI, CLI, agent and payload messages; log
   lines already written keep their original language.
 
@@ -64,6 +68,8 @@ cd bin
 .\SoundIconHider.exe log clear --yes # clears agent.log / payload.log and their .old files
 .\SoundIconHider.exe notify on       # enables the failure notification (default)
 .\SoundIconHider.exe notify off      # disables the failure notification
+.\SoundIconHider.exe compact on      # compact application buttons (icons only)
+.\SoundIconHider.exe compact off     # default Windows buttons
 .\SoundIconHider.exe theme auto      # interface theme: follows Windows
 .\SoundIconHider.exe theme light     # light theme (alias: clair)
 .\SoundIconHider.exe theme dark      # dark theme (alias: sombre)
@@ -87,12 +93,13 @@ feature must keep this GUI/CLI parity:
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
 | Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
 | Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
+| Compact taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shrinks running application buttons to one icon (32 DIP, label hidden); applied live, active while masking is enabled (`on`) |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\SoundIconHider`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.1.1`; version is also shown centred at the bottom of the window and in `status` |
-| Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, theme, language, version |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.2.0`; version is also shown centred at the bottom of the window and in `status` |
+| Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
   `SoundIconHider` value under
@@ -100,9 +107,15 @@ feature must keep this GUI/CLI parity:
   `SoundIconHiderAgent.exe` at sign-in) and injects the payload into
   `explorer.exe`. It does not change the log setting, except with `--log`,
   which enables logs (`Log=1`), nor the icon selection.
-- `off` sets `Enabled=0`: the payload immediately restores the icons it hid,
-  the agent stops and the Run value is removed. The payload stays loaded in
-  explorer until its next restart, with no effect.
+- `off` sets `Enabled=0`: the payload immediately restores the icons it hid and
+  the taskbar buttons (original labels and widths), the agent stops and the
+  Run value is removed. The payload stays loaded in explorer until its next
+  restart, with no effect.
+- `compact on` sets running labelled application buttons to a single-icon
+  width (32 DIP) and hides their label; pinned buttons and Start are left
+  unchanged. The change applies live without restarting explorer; `compact
+  off` restores the original labels and widths. The setting only acts while
+  masking is enabled (`on`).
 - `install` copies `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
   `SoundIconHiderGui.exe` and `SoundIconHiderPayload.dll` to
   `%LOCALAPPDATA%\Programs\SoundIconHider` (no elevation), creates the
@@ -130,10 +143,10 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
 
 - `%LOCALAPPDATA%\SoundIconHider\agent.log`
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
-- `HKCU\Software\SoundIconHider`: `Enabled`, `HideIcons`, `Notify`, `Log`,
-  `HookPid`, `HookEarly`, `AppliedPid`, `Kick`, `LastInjectStep`,
-  `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`, `GuiTheme`,
-  `Lang`.
+- `HKCU\Software\SoundIconHider`: `Enabled`, `HideIcons`, `Notify`,
+  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `AppliedPid`, `Kick`,
+  `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
+  `GuiTheme`, `Lang`.
 
 Logs are capped at ~2 MiB (the previous file is rotated to `.old`) and the UI
 only reads their tail (last 250 lines). In the UI, the underlined
@@ -177,7 +190,16 @@ clears the application logs after confirmation (same files as
 
 Masking only affects the selected notification area system icons. The volume
 slider in the Quick Settings flyout and third-party icons (for example
-EarTrumpet) are not modified.
+EarTrumpet) are not modified. In compact mode, only running application
+buttons (with visible labels) shrink to an icon; pinned buttons and Start keep
+their Windows size.
+
+For `TaskbarCompact=1` (with `Enabled=1`), the payload also hooks
+`ITaskbarButton::get_MinScalableWidth` and `TaskListButton::UpdateVisualStates`
+in `Taskbar.View.dll`: each application button gets `Width=32` DIP and its
+`LabelControl` is hidden. The original width and label visibility are
+remembered per button and restored when the option is disabled or on `off`
+(`compact off`, before/after screenshots verified).
 
 ## Building
 
@@ -237,6 +259,23 @@ not hidden. To update:
 3. Update `kCtorSignature` in the payload (checking it remains unique in
    `.text`), then rebuild.
 
+Targeted `Taskbar.View.dll` (compact taskbar mode):
+
+| Item | Value |
+|---|---|
+| Module | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\Taskbar.View.dll`, version 2610.27000.0 (Windows 11 26H2, build 26300.10253) |
+| Hook 1 | `ITaskbarButton::get_MinScalableWidth` (TaskListButton), 32-byte signature `48 89 5C 24 10 57 48 83 EC 20 48 8B FA 48 8B D9 48 8D 81 CC 03 00 00 B9 EC 03 00 00 48 85 DB 48`, observed RVA `0x121900`, must be **unique** |
+| Hook 2 | `TaskListButton::UpdateVisualStates`, 32-byte signature `48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC 00`, observed RVA `0x41B10`, must be **unique** |
+| Effect | `Width=32` DIP and hidden `LabelControl` for running application buttons; original state restored per button |
+
+If either `Taskbar.View.dll` signature is missing or ambiguous, the payload
+logs it (module timestamp and size), does not install the affected compact
+hook and taskbar buttons stay unchanged; system icon masking keeps working. To
+update: same steps as above with symbols
+`winrt::impl::produce<winrt::Taskbar::implementation::TaskListButton,winrt::Taskbar::ITaskbarButton>::get_MinScalableWidth`
+and `winrt::Taskbar::implementation::TaskListButton::UpdateVisualStates`, then
+update `kMinScalableWidthSignature` and `kUpdateVisualStatesSignature`.
+
 Known limitations:
 
 - Per-session/per-user tool (`HKCU`); must be enabled separately for each
@@ -252,6 +291,10 @@ Known limitations:
 - Automatic detection relies on the exact constructor signature of a given
   `SystemTray.dll` version: a Windows update usually changes the binary and
   requires updating `kCtorSignature`.
+- Compact taskbar mode targets `Taskbar.View.dll` 2610.27000.0 through two
+  signatures (same version limitation); the compact width is fixed (32 DIP,
+  icons only) and the setting only acts while masking is enabled (`on`).
+  Vertical and secondary (multi-monitor) taskbars were not tested.
 - Network/Battery identification relies on the Segoe Fluent glyphs listed by
   the Windhawk mod; an unknown glyph on an icon already hidden by the payload
   stays hidden while `Enabled=1` and is restored on `off`.
@@ -269,11 +312,12 @@ Known limitations:
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
-- CLI smoke test: `powershell -File tools\smoke_test.ps1` (45 checks; backs up
-  and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify` and the Run
-  value; does not touch `Enabled` or logs); log classifier and log tail reader
-  self-tests: `build\test_log_classifier.exe` and `build\test_log_io.exe`; all
-  are also run by GitHub Actions (`.github\workflows\build.yml`).
+- CLI smoke test: `powershell -File tools\smoke_test.ps1` (49 checks; backs up
+  and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
+  `TaskbarCompact` and the Run value; does not touch `Enabled` or logs); log
+  classifier and log tail reader self-tests:
+  `build\test_log_classifier.exe` and `build\test_log_io.exe`; all are also run
+  by GitHub Actions (`.github\workflows\build.yml`).
 
 ## Files
 
@@ -281,7 +325,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.1.1)
+src\common\Version.h                  shared version (1.2.0)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)

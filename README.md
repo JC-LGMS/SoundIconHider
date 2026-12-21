@@ -25,7 +25,8 @@ XAML de la barre des tâches.
 - Interface graphique réorganisée en cartes : **Masquage** (activation +
   choix Volume / Réseau / Batterie avec pictogrammes sur les boutons),
   **Démarrage et alertes** (démarrage avec Windows + notification d'échec),
-  **Apparence** (thème + langue), **État** et **Journaux** ; interrupteurs,
+  **Apparence** (thème + langue + boutons de la barre des tâches), **État** et
+  **Journaux** ; interrupteurs,
   état détaillé, journaux Agent et Payload colorés (les erreurs et
   avertissements sont mis en évidence), **noms de fichiers de journaux
   cliquables** (ouvre l'explorateur sur le fichier) et **poubelle avec
@@ -37,9 +38,14 @@ XAML de la barre des tâches.
   Windows, **langue française ou anglaise** (`Auto` suit Windows, choix manuel
   `FR`/`EN`), adaptation aux écrans de DPI différents, mémorisation de la
   position et de la taille de la fenêtre.
-- Détection automatique de `SystemTray.dll` par signature (plus de RVA ni de
-  `TimeDateStamp` figés) et notification système en cas d'échec du masquage
-  (désactivable, `Notify`).
+- **Barre des tâches compacte** (`compact on|off`, `TaskbarCompact`) : les
+  boutons des applications en cours (avec libellé) sont réduits à la largeur
+  d'une icône seule (32 DIP) et leur libellé est masqué ; les boutons épinglés
+  et Démarrer gardent leur taille Windows. Appliqué à chaud sans redémarrer
+  explorer, actif quand le masquage est activé (`on`), restauré par `off`.
+- Détection automatique de `SystemTray.dll` et `Taskbar.View.dll` par
+  signature (plus de RVA ni de `TimeDateStamp` figés) et notification système
+  en cas d'échec du masquage (désactivable, `Notify`).
 - Multilingue français / anglais sur toute l'application : interface, CLI,
   messages de l'agent et du payload ; les journaux déjà écrits conservent
   leur langue d'origine.
@@ -66,6 +72,8 @@ cd bin
 .\SoundIconHider.exe log clear --yes # vide agent.log / payload.log et leurs .old
 .\SoundIconHider.exe notify on       # active la notification d'échec (défaut)
 .\SoundIconHider.exe notify off      # désactive la notification d'échec
+.\SoundIconHider.exe compact on      # boutons d'applications compacts (icônes seules)
+.\SoundIconHider.exe compact off     # boutons Windows par défaut
 .\SoundIconHider.exe theme auto      # thème de l'interface : suit Windows
 .\SoundIconHider.exe theme light     # thème clair (alias : clair)
 .\SoundIconHider.exe theme dark      # thème sombre (alias : sombre)
@@ -90,12 +98,13 @@ GUI/CLI :
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
 | Dossier / vidage des journaux | `log path\|open\|clear [--yes]` | Affiche le dossier, l'ouvre, ou supprime `agent.log`, `payload.log` et les `.old` (confirmation `--yes` obligatoire) |
 | Notification d'échec | `notify on\|off` | Écrit `Notify` (défaut 1) ; bulle système si le masquage échoue après les tentatives de l'agent |
+| Barre des tâches compacte | `compact on\|off` | Écrit `TaskbarCompact` (défaut 0) : réduit les boutons des applications en cours à une icône seule (32 DIP, libellé masqué) ; appliqué à chaud, actif quand le masquage est activé (`on`) |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
 | Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\SoundIconHider`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.1.1` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
-| État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, thème, langue, version |
+| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.2.0` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
 
 - `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
   `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
@@ -103,8 +112,14 @@ GUI/CLI :
   payload dans `explorer.exe`. Il ne modifie pas le réglage des journaux,
   sauf avec `--log` qui l'active (`Log=1`), ni le choix des icônes.
 - `off` remet `Enabled=0` : le payload restaure immédiatement les icônes qu'il
-  a masquées, l'agent s'arrête et la clé Run est supprimée. Le payload reste
+  a masquées et les boutons de la barre des tâches (libellés et largeurs
+  d'origine), l'agent s'arrête et la clé Run est supprimée. Le payload reste
   chargé dans explorer jusqu'à sa prochaine fermeture, sans effet.
+- `compact on` remet les boutons des applications en cours (avec libellé) à la
+  largeur d'une icône seule (32 DIP) et masque leur libellé ; les boutons
+  épinglés et Démarrer ne sont pas modifiés. Le changement s'applique à chaud
+  sans redémarrer explorer ; `compact off` restaure les libellés et largeurs
+  d'origine. Le réglage n'agit que lorsque le masquage est activé (`on`).
 - `install` copie `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
   `SoundIconHiderGui.exe` et `SoundIconHiderPayload.dll` dans
   `%LOCALAPPDATA%\Programs\SoundIconHider` (aucune élévation), crée le
@@ -134,10 +149,10 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 
 - `%LOCALAPPDATA%\SoundIconHider\agent.log`
 - `%LOCALAPPDATA%\SoundIconHider\payload.log`
-- `HKCU\Software\SoundIconHider` : `Enabled`, `HideIcons`, `Notify`, `Log`,
-  `HookPid`, `HookEarly`, `AppliedPid`, `Kick`, `LastInjectStep`,
-  `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`, `GuiTheme`,
-  `Lang`.
+- `HKCU\Software\SoundIconHider` : `Enabled`, `HideIcons`, `Notify`,
+  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `AppliedPid`, `Kick`,
+  `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
+  `GuiTheme`, `Lang`.
 
 Les journaux sont limités à ~2 Mio (rotation de l'ancien fichier en `.old`) et
 l'interface n'en lit que la fin (dernières 250 lignes). Dans l'interface, les
@@ -185,7 +200,16 @@ que `log clear --yes`).
 Le masquage ne touche que les icônes système sélectionnées de la zone de
 notification. Le curseur de volume du panneau Centre de contrôle (flyout Quick
 Settings) et les icônes d'applications tierces (par exemple EarTrumpet) ne sont
-pas modifiés.
+pas modifiés. En mode compact, seuls les boutons des applications en cours
+(libellés visibles) sont réduits à une icône ; les épinglés et Démarrer gardent
+leur taille Windows.
+
+Pour `TaskbarCompact=1` (avec `Enabled=1`), le payload accroche aussi dans
+`Taskbar.View.dll` `ITaskbarButton::get_MinScalableWidth` et
+`TaskListButton::UpdateVisualStates` : chaque bouton d'application reçoit
+`Width=32` DIP et son `LabelControl` est masqué. La largeur et la visibilité
+d'origine sont mémorisées par bouton puis restaurées à la désactivation de
+l'option ou à `off` (`compact off`, capture d'écran avant/après vérifiée).
 
 ## Compilation
 
@@ -246,6 +270,24 @@ module, et les icônes ne sont pas masquées. Pour mettre à jour :
 3. Mettre à jour `kCtorSignature` dans le payload (en vérifiant qu'elle reste
    unique dans `.text`), recompiler.
 
+`Taskbar.View.dll` ciblée (mode barre des tâches compacte) :
+
+| Élément | Valeur |
+|---|---|
+| Module | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\Taskbar.View.dll`, version 2610.27000.0 (Windows 11 26H2, build 26300.10253) |
+| Hook 1 | `ITaskbarButton::get_MinScalableWidth` (TaskListButton), signature 32 octets `48 89 5C 24 10 57 48 83 EC 20 48 8B FA 48 8B D9 48 8D 81 CC 03 00 00 B9 EC 03 00 00 48 85 DB 48`, RVA observée `0x121900`, doit être **unique** |
+| Hook 2 | `TaskListButton::UpdateVisualStates`, signature 32 octets `48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC 00`, RVA observée `0x41B10`, doit être **unique** |
+| Effet | `Width=32` DIP et `LabelControl` masqué pour les boutons d'applications en cours ; état d'origine restauré par bouton |
+
+Si l'une des signatures de `Taskbar.View.dll` est absente ou ambiguë, le payload
+le journalise (timestamp et taille du module), n'installe pas le hook compact
+concerné et les boutons de la barre des tâches restent inchangés ; le masquage
+des icônes système continue de fonctionner. Pour mettre à jour : mêmes étapes
+que ci-dessus avec les symboles
+`winrt::impl::produce<winrt::Taskbar::implementation::TaskListButton,winrt::Taskbar::ITaskbarButton>::get_MinScalableWidth`
+et `winrt::Taskbar::implementation::TaskListButton::UpdateVisualStates`, puis
+mettre à jour `kMinScalableWidthSignature` et `kUpdateVisualStatesSignature`.
+
 Limites connues :
 
 - Outil par session/utilisateur (HKCU) ; à activer séparément pour chaque
@@ -261,6 +303,11 @@ Limites connues :
 - La détection automatique repose sur la signature exacte du constructeur
   d'une version donnée de `SystemTray.dll` : une mise à jour Windows change
   généralement le binaire et nécessite la mise à jour de `kCtorSignature`.
+- Le mode barre des tâches compacte cible `Taskbar.View.dll` 2610.27000.0 par
+  deux signatures (même limite de version) ; la largeur compacte est fixe
+  (32 DIP, icônes seules) et le réglage n'agit que lorsque le masquage est
+  activé (`on`). Les barres des tâches verticales et secondaires (multi-écrans)
+  n'ont pas été testées.
 - L'identification Réseau/Batterie repose sur les glyphes Segoe Fluent listés
   par le mod Windhawk ; un glyphe inconnu d'une icône déjà masquée par le
   payload reste masqué tant que `Enabled=1` et est restauré à `off`.
@@ -279,10 +326,10 @@ Limites connues :
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
-- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (45 vérifications ;
-  sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify` et
-  la clé Run ; ne touche ni à `Enabled` ni aux journaux) ; auto-tests du
-  classement des journaux et de la lecture de queue :
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
+  sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
+  `TaskbarCompact` et la clé Run ; ne touche ni à `Enabled` ni aux journaux) ;
+  auto-tests du classement des journaux et de la lecture de queue :
   `build\test_log_classifier.exe` et `build\test_log_io.exe` ; exécutés aussi
   par GitHub Actions (`.github\workflows\build.yml`).
 
@@ -292,7 +339,7 @@ Limites connues :
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.1.1)
+src\common\Version.h                  version partagée (1.2.0)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)

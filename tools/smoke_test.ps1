@@ -42,7 +42,8 @@ function Get-RunValue {
 function Restore-Values($values) {
   foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
                       @('Lang', $values.Lang), @('HideIcons', $values.HideIcons),
-                      @('Notify', $values.Notify))) {
+                      @('Notify', $values.Notify),
+                      @('TaskbarCompact', $values.TaskbarCompact))) {
     $name = $pair[0]
     $value = $pair[1]
     if ($null -eq $value) {
@@ -72,9 +73,11 @@ $origTheme = Get-RegDword 'GuiTheme'
 $origLang = Get-RegDword 'Lang'
 $origIcons = Get-RegDword 'HideIcons'
 $origNotify = Get-RegDword 'Notify'
+$origCompact = Get-RegDword 'TaskbarCompact'
 $origRun = Get-RunValue
 [pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang
                    HideIcons = $origIcons; Notify = $origNotify
+                   TaskbarCompact = $origCompact
                    Run = $origRun } | Export-Clixml -Path $backupFile
 
 try {
@@ -105,11 +108,11 @@ try {
   $r = Invoke-Cli @('lang', 'rose')
   Check ($r.Code -eq 2) 'lang invalide -> code 2'
   $r = Invoke-Cli @('version')
-  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.1\.1') 'version'
+  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.2\.0') 'version'
   $r = Invoke-Cli @('--version')
-  Check ($r.Code -eq 0 -and $r.Out -match '1\.1\.1') '--version'
+  Check ($r.Code -eq 0 -and $r.Out -match '1\.2\.0') '--version'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'Version\s*:\s*1\.1\.1') 'status affiche la version'
+  Check ($r.Out -match 'Version\s*:\s*1\.2\.0') 'status affiche la version'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')
@@ -154,6 +157,14 @@ try {
   Check ($r.Code -eq 0 -and (Get-RegDword 'Notify') -eq 1) 'notify on -> Notify=1'
   $r = Invoke-Cli @('notify', 'peut-etre')
   Check ($r.Code -eq 2) 'notify invalide -> code 2'
+  $r = Invoke-Cli @('compact', 'on')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'TaskbarCompact') -eq 1) 'compact on -> TaskbarCompact=1'
+  $r = Invoke-Cli @('compact', 'off')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'TaskbarCompact') -eq 0) 'compact off -> TaskbarCompact=0'
+  $r = Invoke-Cli @('compact', 'peut-etre')
+  Check ($r.Code -eq 2) 'compact invalide -> code 2'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match '(Barre des t|Taskbar)') 'status affiche la barre des taches'
   $r = Invoke-Cli @('status')
   Check ($r.Out -match '(Notification|Notification)') 'status affiche la notification'
   $r = Invoke-Cli @('about')
@@ -172,7 +183,7 @@ try {
 } finally {
   Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme
     Lang = $origLang; HideIcons = $origIcons; Notify = $origNotify
-    Run = $origRun })
+    TaskbarCompact = $origCompact; Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }
 
