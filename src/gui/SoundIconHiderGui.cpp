@@ -104,6 +104,15 @@ struct App {
     bool autostartWanted = false;
     std::wstring lastAgentLog;
     std::wstring lastPayloadLog;
+    std::wstring agentLogText;
+    std::wstring payloadLogText;
+    struct LogStamp {
+        bool valid = false;
+        ULONGLONG size = 0;
+        FILETIME time{};
+    };
+    LogStamp agentStamp;
+    LogStamp payloadStamp;
     std::wstring lastStatusKey;
 };
 
@@ -548,6 +557,30 @@ std::wstring BuildLogBody(const std::wstring& path) {
     return body;
 }
 
+// Ne relit le fichier que si sa taille ou sa date de modification a changé.
+bool LogFileChanged(const std::wstring& path, App::LogStamp& stamp) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool exists =
+        GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != FALSE;
+    const ULONGLONG size =
+        exists ? (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) |
+                     data.nFileSizeLow
+               : 0;
+    FILETIME time{};
+    if (exists) {
+        time = data.ftLastWriteTime;
+    }
+    if (stamp.valid && stamp.size == size &&
+        stamp.time.dwLowDateTime == time.dwLowDateTime &&
+        stamp.time.dwHighDateTime == time.dwHighDateTime) {
+        return false;
+    }
+    stamp.valid = true;
+    stamp.size = size;
+    stamp.time = time;
+    return true;
+}
+
 LogSeverity ClassifyLogLine(const std::wstring& line) {
     std::wstring lower;
     lower.reserve(line.size());
@@ -580,14 +613,21 @@ LogSeverity ClassifyLogLine(const std::wstring& line) {
 
 // Les lignes en erreur sont en rouge gras sur fond rosé, les avertissements
 // en orange foncé sur fond ambré (RichEdit 4.1, repli texte brut si absent).
-void UpdateLogControl(HWND edit, const std::wstring& text, COLORREF baseBg) {
+void UpdateLogControl(HWND edit, const std::wstring& oldText,
+                      const std::wstring& text, COLORREF baseBg) {
     SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
     if (!g.richEdit) {
         SetWindowTextW(edit, text.c_str());
     } else {
+        // Cas courant (lignes ajoutées à la fin) : n'insérer que le suffixe.
+        const bool append =
+            !oldText.empty() && text.size() > oldText.size() &&
+            text.compare(0, oldText.size(), oldText) == 0;
         SendMessageW(edit, EM_SETREADONLY, FALSE, 0);
-        SetWindowTextW(edit, L"");
-        size_t pos = 0;
+        if (!append) {
+            SetWindowTextW(edit, L"");
+        }
+        size_t pos = append ? oldText.size() : 0;
         while (pos < text.size()) {
             size_t end = text.find(L'\n', pos);
             std::wstring line =
@@ -1071,20 +1111,27 @@ void Refresh() {
         InvalidateRect(g.window, nullptr, FALSE);
     }
 
-    auto setLog = [](HWND edit, std::wstring& last, std::wstring text,
+    auto setLog = [](HWND edit, std::wstring& last, const std::wstring& text,
                      COLORREF baseBg) {
         if (text == last) {
             return;
         }
+        const std::wstring previous = last;
         last = text;
-        UpdateLogControl(edit, text, baseBg);
+        UpdateLogControl(edit, previous, text, baseBg);
     };
     const std::wstring dir = LogDir();
-    setLog(g.logAgent, g.lastAgentLog,
-           BuildLogBody(dir.empty() ? L"" : dir + L"\\agent.log"),
-           g.theme.agentBg);
-    setLog(g.logPayload, g.lastPayloadLog,
-           BuildLogBody(dir.empty() ? L"" : dir + L"\\payload.log"),
+    const std::wstring agentPath = dir.empty() ? L"" : dir + L"\\agent.log";
+    const std::wstring payloadPath =
+        dir.empty() ? L"" : dir + L"\\payload.log";
+    if (LogFileChanged(agentPath, g.agentStamp)) {
+        g.agentLogText = BuildLogBody(agentPath);
+    }
+    if (LogFileChanged(payloadPath, g.payloadStamp)) {
+        g.payloadLogText = BuildLogBody(payloadPath);
+    }
+    setLog(g.logAgent, g.lastAgentLog, g.agentLogText, g.theme.agentBg);
+    setLog(g.logPayload, g.lastPayloadLog, g.payloadLogText,
            g.theme.payloadBg);
 }
 

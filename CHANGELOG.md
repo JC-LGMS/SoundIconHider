@@ -35,6 +35,31 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Largeur étroite (440 DIP)** : les lignes de journal longues passent à
   la ligne.
 
+## 2026-12-21 — Optimisation du rafraîchissement des journaux
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — lectures inutiles des journaux toutes les 500 ms** :
+  l'interface relisait et décodait intégralement `agent.log` et
+  `payload.log` (jusqu'à 16 Mo chacun) à chaque tick, même sans nouveau
+  contenu. → Vérification préalable de la taille et de la date de modification
+  (`GetFileAttributesExW`) ; le contenu n'est relu et mis en cache que si le
+  fichier a changé.
+- ⚠️ **Corrigé — reconstruction complète des zones RichEdit** à chaque
+  nouvelle ligne (jusqu'à 250 lignes réinsérées avec formatage). → Quand le
+  nouveau texte prolonge l'ancien (cas courant d'un ajout en fin de journal),
+  seul le suffixe est inséré et formaté ; reconstruction complète uniquement
+  en cas de troncature, remplacement ou changement de thème (recoloriage à
+  partir du texte en cache, sans relecture des fichiers).
+
+### Tests
+
+- Lignes d'erreur/avertissement ajoutées à `agent.log` : apparition
+  immédiate et formatée (rouge) en n'insérant que le suffixe ; restauration
+  du fichier → reconstruction correcte.
+- Passage en thème clair via le CLI avec texte en cache → journaux
+  entièrement recolorés sans relire les fichiers ; retour `Auto`.
+
 ## 2026-12-21 — Toutes les options en ligne de commande
 
 ### ⚠️ Erreurs et problèmes
