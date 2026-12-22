@@ -15,6 +15,7 @@
 //   TraySlim.exe notify on|off           active/désactive la notification d'échec
 //   TraySlim.exe compact on|off          réduit les boutons de la barre des tâches jusqu'aux icônes
 //   TraySlim.exe about                   informations sur l'application
+//   TraySlim.exe update-check            vérifie les mises à jour (opt-in)
 //   TraySlim.exe install|uninstall       installe dans LOCALAPPDATA/Programs ou désinstalle
 //   TraySlim.exe version                 affiche la version (alias --version, -v)
 //   TraySlimAgent.exe                    agent résident (démarrage auto / lancé par on)
@@ -35,6 +36,7 @@
 #include <string>
 
 #include "../common/Lang.h"
+#include "../common/UpdateCheck.h"
 #include "../common/Version.h"
 
 #pragma comment(lib, "shell32.lib")
@@ -814,6 +816,29 @@ int CmdVersion() {
     return 0;
 }
 
+int CmdUpdateCheck() {
+    std::wstring latest;
+    std::wstring error;
+    if (!CheckForUpdate(L"TraySlim", L"TraySlim", latest, error)) {
+        wprintf(T(L"Impossible de vérifier les mises à jour : %ls\n",
+                  L"Cannot check for updates: %ls\n"),
+                error.c_str());
+        return 1;
+    }
+    if (IsNewerVersion(latest, TRAYSLIM_VERSION_WSTRING)) {
+        wprintf(T(L"Nouvelle version disponible : %ls (actuelle : %ls)\n"
+                  L"Lien : https://github.com/JC-LGMS/TraySlim/releases/tag/v%ls\n",
+                  L"Update available: %ls (current: %ls)\n"
+                  L"Link: https://github.com/JC-LGMS/TraySlim/releases/tag/v%ls\n"),
+                latest.c_str(), TRAYSLIM_VERSION_WSTRING, latest.c_str());
+    } else {
+        wprintf(T(L"Dernière version : %ls (à jour)\n",
+                  L"Latest version: %ls (up to date)\n"),
+                TRAYSLIM_VERSION_WSTRING);
+    }
+    return 0;
+}
+
 int CmdAutostart(bool enable) {
     if (enable &&
         GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -1211,6 +1236,7 @@ void PrintUsage() {
         L"  TraySlim.exe notify on|off          active/désactive la notification d'échec\n"
         L"  TraySlim.exe compact on|off         réduit les boutons d'applications jusqu'aux icônes quand la barre est pleine\n"
         L"  TraySlim.exe about                  informations sur l'application\n"
+        L"  TraySlim.exe update-check           vérifie si une nouvelle version est publiée (opt-in)\n"
         L"  TraySlim.exe install|uninstall      installe dans LOCALAPPDATA/Programs (raccourci + clé Run) ou désinstalle\n"
         L"  TraySlim.exe version                affiche la version (alias : --version, -v)\n",
         L"Usage:\n"
@@ -1228,6 +1254,7 @@ void PrintUsage() {
         L"  TraySlim.exe notify on|off          enables/disables the failure notification\n"
         L"  TraySlim.exe compact on|off         shrinks application buttons down to icons as the taskbar fills\n"
         L"  TraySlim.exe about                  application information\n"
+        L"  TraySlim.exe update-check           checks for a newer published version (opt-in)\n"
         L"  TraySlim.exe install|uninstall      installs to LOCALAPPDATA/Programs (shortcut + Run value) or uninstalls\n"
         L"  TraySlim.exe version                shows the version (aliases: --version, -v)\n"));
 }
@@ -1264,6 +1291,9 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"about" && argc == 2) {
         return CmdAbout();
+    }
+    if (cmd == L"update-check" && argc == 2) {
+        return CmdUpdateCheck();
     }
     if (cmd == L"install" && argc == 2) {
         return CmdInstall();

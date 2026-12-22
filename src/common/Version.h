@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Version de l'application, partagée C++ / ressources Windows / CLI / GUI.
+// Version generee par tools\version.ps1 (build.cmd), partagee C++ / ressources.
 #ifndef TRAYSLIM_VERSION_H
 #define TRAYSLIM_VERSION_H
 
-#define TRAYSLIM_VERSION_MAJOR 1
-#define TRAYSLIM_VERSION_MINOR 4
-#define TRAYSLIM_VERSION_PATCH 1
-#define TRAYSLIM_VERSION_STRING "1.4.1"
-#define TRAYSLIM_VERSION_WSTRING L"1.4.1"
+#include "Version.generated.h"
+
+#define TRAYSLIM_VERSION_MAJOR APP_VERSION_MAJOR
+#define TRAYSLIM_VERSION_MINOR APP_VERSION_MINOR
+#define TRAYSLIM_VERSION_PATCH APP_VERSION_PATCH
+#define TRAYSLIM_VERSION_STRING APP_VERSION_STRING
+#define TRAYSLIM_VERSION_WSTRING APP_VERSION_WSTRING
 
 #endif

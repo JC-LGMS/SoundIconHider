@@ -42,6 +42,67 @@ Toutes les dates sont au format AAAA-MM-JJ.
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
 
+## 2026-12-22 — Version 1.4.2 : vérification opt-in des mises à jour, version par tags et CI commune
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Réseau requis** : `update-check` et le bouton « Vérifier les mises à jour »
+  interrogent l'API GitHub Releases (`api.github.com`) via WinHTTP ; hors
+  connexion ou en cas de réponse HTTP non 200, la vérification échoue proprement
+  (code 1, message explicite). Aucun téléchargement ni exécution automatique ;
+  la vérification n'est jamais lancée au démarrage.
+- ⚠️ **Payload verrouillé** : si `bin\TraySlimPayload.dll` est chargé dans
+  explorer, le nouveau fichier reste en `.new` jusqu'à un `off` puis un
+  redémarrage d'explorer (procédure inchangée).
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur,
+  et affichage du panneau À propos agrandi sur d'autres thèmes/DPI.
+- ⚠️ **Version locale** : sans tag exact sur HEAD, le binaire local affiche
+  `X.Y.Z-dev-dirty` ; la CI injecte la version propre du tag.
+
+### Nouveautés
+
+- **Vérification opt-in des mises à jour** (`src\common\UpdateCheck.cpp/.h`) :
+  `TraySlim.exe update-check` et bouton « Vérifier les mises à jour » dans le
+  panneau À propos (vérification asynchrone, résultat affiché dans le panneau),
+  messages FR/EN, délais WinHTTP, limite de taille de réponse, lecture du
+  `tag_name` de la dernière release, comparaison sémantique (une version finale
+  est plus récente qu'une `-dev`).
+- **Version par tags Git** : `tools\version.ps1` génère `build\Version.generated.h`
+  (`APP_VERSION` en CI, dernier tag + `-dev`/`-dirty` en local) ;
+  `src\common\Version.h`, les ressources `.rc` et le CLI/GUI consomment cet
+  en-tête. Plus aucun numéro de version édité à la main.
+- **CI commune** (`.github\workflows\release.yml` et `dependabot.yml`) reprise
+  du modèle KeyBacklightSync : build + tests sur PR sans release ; sur push
+  `main` touchant `src/**` ou `build.cmd` (et lancement manuel), calcul du patch
+  suivant, build avec `APP_VERSION`, vérification que `version` correspond au
+  tag, tests, `SHA256SUMS.txt`, archive portable
+  `TraySlim-vX.Y.Z.zip` (binaires + payload + README/CHANGELOG FR/EN + LICENSE)
+  et release `gh release create --target <sha>` ; actions épinglées SHA.
+- **C++** : `build.cmd` sélectionne `/std:c++23` (ou `/std:c++23preview`) sur
+  MSVC récent et retombe sur `/std:c++20` sur Visual Studio 2019 Build Tools ;
+  le payload C++/WinRT reste en `/std:c++17`.
+- **Tests** : nouveau `tools\test_update_check.cpp`
+  (`build\test_update_check.exe`, hors ligne) compilé par `build.cmd` et
+  exécuté par la CI.
+- **Documentation** : `CHANGELOG.en.md`, `AGENTS.md`, README FR/EN mis à jour
+  (version/CI/update-check/C++).
+- **Panneau À propos harmonisé** avec KeyBacklight Sync et WindowShadowTuner :
+  fenêtre 480 × 470, coins arrondis, bouton **Fermer** accentué, bouton
+  « Vérifier les mises à jour » grisé pendant la vérification, lien cliquable
+  vers la release (`https://github.com/JC-LGMS/TraySlim/releases/tag/v<version>`)
+  quand une version plus récente est trouvée (également affiché par la CLI
+  `update-check`). `bin\TraySlimPayload.dll` reconstruit et remplacé dans
+  explorer (procédure `TraySlim.exe off` + redémarrage d'explorer puis `on`).
+
+### Tests
+
+- `build.cmd` OK ; `build\test_log_classifier.exe` (32 cas),
+  `build\test_log_io.exe`, `build\test_update_check.exe` (10 cas) OK ;
+  `tools\smoke_test.ps1` OK ; `TraySlim.exe update-check` vérifié en réseau
+  (release `v1.4.1` détectée, code 0) et erreurs hors ligne gérées par tests
+  unitaires ; vérification visuelle du panneau À propos et du lien de release
+  (DPI 125 %, thème sombre) ; payload actif dans le nouvel explorer.
+
 ## 2026-12-22 — Version 1.4.1 : nouvelle icône TraySlim
 
 ### ⚠️ Erreurs et problèmes

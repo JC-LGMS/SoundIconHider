@@ -1,0 +1,9 @@
+# Instructions du projet TraySlim
+
+- Toute nouvelle fonctionnalité doit être disponible à la fois dans l'interface graphique (`TraySlimGui.exe`) et en ligne de commande (`TraySlim.exe`, commande ajoutée à l'aide `help`), avec parité GUI/CLI documentée dans le tableau du README, et `README.md`/`README.en.md` et `CHANGELOG.md`/`CHANGELOG.en.md` mis à jour dans le même commit (le français fait foi, l'anglais est tenu à jour en parallèle).
+- Tester les deux chemins avant de livrer : `build.cmd`, `build\test_log_classifier.exe`, `build\test_log_io.exe`, `build\test_update_check.exe`, `tools\smoke_test.ps1` et les tests GUI.
+- La version vient uniquement des tags Git `vX.Y.Z` : `tools\version.ps1` génère `build\Version.generated.h` (`APP_VERSION` en CI, tag local + suffixe `-dev`/`-dirty` sinon). Ne pas éditer ni commiter de numéro de version à la main.
+- `build.cmd` utilise la dernière norme C++ supportée (`/std:c++23` ou `/std:c++23preview` sur MSVC récent, repli `/std:c++20`) ; garder les sources compatibles C++20 minimum (le payload dépend des en-têtes C++/WinRT et reste compilé en C++17).
+- CI (`.github/workflows/release.yml`) : push sur `main` touchant `src/**` ou `build.cmd` (et lancement manuel) → build + tests + release patch automatique taguée `vX.Y.Z` si la version du binaire correspond ; pull requests → build + tests sans release. Actions épinglées SHA, Dependabot actif.
+- `update-check` reste opt-in : uniquement sur action explicite (commande `update-check` ou bouton dans À propos), aucune vérification automatique, aucun téléchargement ni exécution automatique ; toute logique testable doit avoir un test hors ligne (`tools\test_update_check.cpp`).
+- Ne pas perturber les autres applications ni l'état utilisateur (clés `HKCU\Software\TraySlim`, icônes système, explorer) sans accord explicite ; terminer les tests en restaurant l'état initial. Ne pas supprimer `AGENTS.md`.

@@ -16,8 +16,9 @@ any effect. This tool acts directly on the taskbar XAML UI.
 Published versions are available in the
 [GitHub releases](https://github.com/JC-LGMS/TraySlim/releases)
 (`TraySlim-vX.Y.Z.zip` archive with the executables, payload DLL, licence and
-documentation). Every `v*` tag automatically triggers a release through GitHub
-Actions.
+documentation). Pushing to `main` touching `src/` or `build.cmd` triggers a
+GitHub Actions workflow that builds, tests and publishes the next patch
+release tagged `vX.Y.Z`.
 
 ## Features
 
@@ -27,8 +28,8 @@ Actions.
 - Everything runs as a standard user, with no administrator rights; per-user
   settings under `HKCU` and full reversibility (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
-  `install`/`uninstall`, `version`), resident agent and automatic startup at
-  sign-in.
+  `update-check`, `install`/`uninstall`, `version`), resident agent and
+  automatic startup at sign-in.
 - Graphical interface reorganised into cards: **Masking** (enable switch +
   Volume / Network / Battery selection with icons on the buttons + “Taskbar”
   setting with an explanation), **Startup and alerts** (Start with Windows +
@@ -57,6 +58,14 @@ Actions.
   fails (can be disabled, `Notify`).
 - Full French/English localisation: UI, CLI, agent and payload messages; log
   lines already written keep their original language.
+- **Opt-in update check**: “Check for updates” button in the About panel or
+  `update-check` command (GitHub Releases API through WinHTTP, timeouts and
+  size limit; no automatic background call, no download or execution); when a
+  newer version is found, the CLI and the About panel show a clickable link to
+  the release.
+- **Harmonised About panel** with KeyBacklight Sync and WindowShadowTuner (same
+  content and buttons, 480 × 470 window, accented **Close** button, update
+  button greyed out while checking).
 
 ## Usage
 
@@ -89,6 +98,7 @@ cd bin
 .\TraySlim.exe lang fr         # French (aliases: francais, french)
 .\TraySlim.exe lang en         # English (aliases: english, anglais)
 .\TraySlim.exe about           # information, licence, repository, credits
+.\TraySlim.exe update-check    # checks for a newer published version (opt-in, network)
 .\TraySlim.exe install         # copies to %LOCALAPPDATA%\Programs\TraySlim + Run value
 .\TraySlim.exe uninstall       # disables, removes the Run value and deletes installed files
 .\TraySlim.exe version         # version (aliases: --version, -v)
@@ -108,9 +118,10 @@ feature must keep this GUI/CLI parity:
 | Adaptive taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shares the space between Start and the notification area by shrinking running application buttons from 180 down to 32 DIP, label hidden below 48 DIP; applied live, active while masking is enabled (`on`) |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
-| About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
+| About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits, “Check for updates” button and clickable release link when applicable (same panel in the UI) |
+| Update check | `update-check` | Queries the latest GitHub release (WinHTTP, opt-in, no automatic call/download); returns 0 when up to date or newer version found, 1 on network/HTTP error |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\TraySlim`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `TraySlim 1.4.1`; version is also shown centred at the bottom of the window and in `status` |
+| Version | `version` (or `--version`, `-v`) | Prints `TraySlim X.Y.Z` (version injected at build time from the Git tag); version is also shown centred at the bottom of the window and in `status` |
 | Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
 
 - `on` writes `HKCU\Software\TraySlim\Enabled=1`, installs the
@@ -235,7 +246,10 @@ build.cmd
 Requirements:
 
 - Visual Studio Build Tools with the C++ x64 workload (discovered through
-  `vswhere.exe`, fallback to Visual Studio 2019 Build Tools);
+  `vswhere.exe`, fallback to Visual Studio 2019 Build Tools); latest C++
+  standard supported by the compiler (`/std:c++23` or `/std:c++23preview` with
+  a recent Visual Studio, `/std:c++20` fallback; payload kept on `/std:c++17`
+  for the C++/WinRT SDK headers);
 - Windows SDK 10.0.19041.0 with the C++/WinRT headers
   (`Include\10.0.19041.0\cppwinrt`);
 - MinHook 1.3.3 vendored in `third_party\minhook` (BSD 2-Clause,
@@ -256,6 +270,16 @@ Stop-Process -Name explorer -Force   # or sign out
 # wait for explorer to restart, run build.cmd again, then:
 .\bin\TraySlim.exe on
 ```
+
+Version: Git tags `vX.Y.Z` are the single source of truth. `tools\version.ps1`
+generates `build\Version.generated.h` (`APP_VERSION` in CI; otherwise latest
+tag with `-dev`/`-dirty` suffix when HEAD is not exactly on a tag). No version
+file is committed. CI (`.github/workflows/release.yml`): push to `main`
+touching `src/**` or `build.cmd` (and manual dispatch) → build, unit tests,
+smoke test, next patch tag `vX.Y.Z` and release (binaries, payload, README and
+CHANGELOG FR/EN, `LICENSE`, `SHA256SUMS.txt`, portable zip) once the binary
+version matches the tag; pull requests run build and tests without release.
+Actions are pinned to commit SHAs and Dependabot updates them weekly.
 
 ## Compatibility
 
@@ -342,17 +366,21 @@ Known limitations:
 - CLI smoke test: `powershell -File tools\smoke_test.ps1` (49 checks; backs up
   and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
   `TaskbarCompact` and the Run value; does not touch `Enabled` or logs); log
-  classifier and log tail reader self-tests:
-  `build\test_log_classifier.exe` and `build\test_log_io.exe`; all are also run
-  by GitHub Actions (`.github\workflows\build.yml`).
+  classifier, log tail reader and update-check self-tests:
+  `build\test_log_classifier.exe`, `build\test_log_io.exe` and
+  `build\test_update_check.exe`; all are also run by GitHub Actions
+  (`.github\workflows\release.yml`).
 
 ## Files
 
 ```
 build.cmd                              build (icon resource included)
-.github\workflows\build.yml            GitHub Actions CI (build + tests + release on v* tag)
+tools\version.ps1                      generates build\Version.generated.h from Git tags / APP_VERSION
+.github\workflows\release.yml          GitHub Actions CI (PR build/tests; automatic patch release on main)
+.github\dependabot.yml                 weekly GitHub Actions updates
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.4.1)
+src\common\Version.h                  version macros from Version.generated.h
+src\common\UpdateCheck.cpp/.h         opt-in update check (WinHTTP)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\TraySlimPayload.cpp      injected DLL (hook + XAML masking)
@@ -366,9 +394,12 @@ tools\check_volume_icon.ps1            UIA check of the icon visibility
 tools\smoke_test.ps1                   CLI smoke test (options and error codes)
 tools\test_log_classifier.cpp          log classifier self-test
 tools\test_log_io.cpp                  log tail reader / sliding window self-test
+tools\test_update_check.cpp            offline update-check test (version compare + tag parsing)
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
-CHANGELOG.md                           version history and errors/issues
+AGENTS.md                              project instructions (French only)
+CHANGELOG.md                           version history and errors/issues (French)
+CHANGELOG.en.md                        version history and errors/issues (English)
 README.md                              French README
 README.en.md                           English README (this file)
 ```

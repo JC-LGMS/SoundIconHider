@@ -17,8 +17,9 @@ XAML de la barre des tâches.
 Les versions publiées sont disponibles dans les
 [releases GitHub](https://github.com/JC-LGMS/TraySlim/releases) (archive
 `TraySlim-vX.Y.Z.zip` avec les exécutables, la DLL payload, la licence et la
-documentation). Chaque tag `v*` déclenche la création automatique d’une release
-par GitHub Actions.
+documentation). Un push sur `main` touchant `src/` ou `build.cmd` déclenche le
+workflow GitHub Actions qui compile, teste et publie automatiquement la release
+patch suivante taguée `vX.Y.Z`.
 
 ## Fonctionnalités
 
@@ -28,8 +29,8 @@ par GitHub Actions.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
-  `install`/`uninstall`, `version`), agent résident et démarrage automatique à
-  l'ouverture de session.
+  `update-check`, `install`/`uninstall`, `version`), agent résident et
+  démarrage automatique à l'ouverture de session.
 - Interface graphique réorganisée en cartes : **Masquage** (activation +
   choix Volume / Réseau / Batterie avec pictogrammes sur les boutons + réglage
   « Barre des tâches » avec explication), **Démarrage et alertes** (démarrage
@@ -60,6 +61,14 @@ par GitHub Actions.
 - Multilingue français / anglais sur toute l'application : interface, CLI,
   messages de l'agent et du payload ; les journaux déjà écrits conservent
   leur langue d'origine.
+- **Vérification opt-in des mises à jour** : bouton « Vérifier les mises à
+  jour » dans le panneau À propos ou commande `update-check` (API GitHub
+  Releases via WinHTTP, délais et limite de taille ; aucun appel automatique,
+  aucun téléchargement ni exécution) ; si une version plus récente est trouvée,
+  la CLI et le panneau À propos affichent un lien cliquable vers la release.
+- **Panneau À propos harmonisé** avec KeyBacklight Sync et WindowShadowTuner
+  (même contenu et mêmes boutons, fenêtre 480 × 470, bouton **Fermer**
+  accentué, bouton de vérification grisé pendant la vérification).
 
 ## Utilisation
 
@@ -92,6 +101,7 @@ cd bin
 .\TraySlim.exe lang fr         # français (alias : francais, french)
 .\TraySlim.exe lang en         # anglais (alias : english, anglais)
 .\TraySlim.exe about           # informations, licence, dépôt, remerciements
+.\TraySlim.exe update-check    # vérifie si une nouvelle version est publiée (opt-in, réseau)
 .\TraySlim.exe install         # copie dans %LOCALAPPDATA%\Programs\TraySlim + clé Run
 .\TraySlim.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés
 .\TraySlim.exe version         # version (alias : --version, -v)
@@ -112,9 +122,10 @@ GUI/CLI :
 | Barre des tâches adaptative | `compact on\|off` | Écrit `TaskbarCompact` (défaut 0) : répartit l'espace entre Démarrer et la zone de notification en réduisant les boutons des applications en cours de 180 à 32 DIP, libellé masqué sous 48 DIP ; appliqué à chaud, actif quand le masquage est activé (`on`) |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
-| À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
+| À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements, bouton « Vérifier les mises à jour » et lien cliquable vers la release le cas échéant (même panneau dans l'interface) |
+| Mises à jour | `update-check` | Interroge la dernière release GitHub (WinHTTP, opt-in, aucun appel/téléchargement automatique) ; code 0 si à jour ou version plus récente trouvée, 1 en cas d'erreur réseau/HTTP |
 | Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim 1.4.1` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim X.Y.Z` (version injectée au build depuis le tag Git) ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
 | État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
 
 - `on` écrit `HKCU\Software\TraySlim\Enabled=1`, installe la valeur
@@ -247,7 +258,10 @@ build.cmd
 Prérequis :
 
 - Visual Studio Build Tools avec la charge de travail C++ x64 (détecté via
-  `vswhere.exe`, repli sur Visual Studio 2019 Build Tools) ;
+  `vswhere.exe`, repli sur Visual Studio 2019 Build Tools) ; dernière norme
+  C++ supportée par le compilateur (`/std:c++23` ou `/std:c++23preview` sur un
+  Visual Studio récent, repli `/std:c++20` ; payload maintenu en `/std:c++17`
+  pour les en-têtes C++/WinRT du SDK) ;
 - Windows SDK 10.0.19041.0 avec les en-têtes C++/WinRT
   (`Include\10.0.19041.0\cppwinrt`) ;
 - MinHook 1.3.3 vendorisé dans `third_party\minhook` (BSD 2-Clause,
@@ -269,6 +283,17 @@ Stop-Process -Name explorer -Force   # ou fermer la session
 # attendre le redémarrage d'explorer, relancer build.cmd, puis :
 .\bin\TraySlim.exe on
 ```
+
+Version : les tags Git `vX.Y.Z` sont l'unique source de vérité. `tools\version.ps1`
+génère `build\Version.generated.h` (`APP_VERSION` en CI ; sinon dernier tag
+avec suffixe `-dev`/`-dirty` si HEAD n'est pas exactement sur un tag). Aucun
+fichier de version n'est commité. CI (`.github/workflows/release.yml`) : push
+sur `main` touchant `src/**` ou `build.cmd` (et lancement manuel) → build,
+tests unitaires, smoke test, tag patch suivant `vX.Y.Z` et release (binaires,
+payload, README et CHANGELOG FR/EN, `LICENSE`, `SHA256SUMS.txt`, zip portable)
+une fois la version du binaire vérifiée égale au tag ; les pull requests
+exécutent build et tests sans release. Actions épinglées SHA et Dependabot mis
+à jour chaque semaine.
 
 ## Compatibilité
 
@@ -358,17 +383,21 @@ Limites connues :
 - Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
   sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
   `TaskbarCompact` et la clé Run ; ne touche ni à `Enabled` ni aux journaux) ;
-  auto-tests du classement des journaux et de la lecture de queue :
-  `build\test_log_classifier.exe` et `build\test_log_io.exe` ; exécutés aussi
-  par GitHub Actions (`.github\workflows\build.yml`).
+  auto-tests du classement des journaux, de la lecture de queue et de
+  `update-check` : `build\test_log_classifier.exe`, `build\test_log_io.exe` et
+  `build\test_update_check.exe` ; exécutés aussi par GitHub Actions
+  (`.github\workflows\release.yml`).
 
 ## Fichiers
 
 ```
 build.cmd                              compilation (ressource icône incluse)
-.github\workflows\build.yml            CI GitHub Actions (build + tests + release sur tag v*)
+tools\version.ps1                      génère build\Version.generated.h depuis les tags Git / APP_VERSION
+.github\workflows\release.yml          CI GitHub Actions (build/tests sur PR ; release patch automatique sur main)
+.github\dependabot.yml                 mises à jour hebdomadaires des GitHub Actions
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.4.1)
+src\common\Version.h                  macros de version depuis Version.generated.h
+src\common\UpdateCheck.cpp/.h         vérification opt-in des mises à jour (WinHTTP)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\TraySlimPayload.cpp      DLL injectée (hook + masquage XAML)
@@ -382,12 +411,14 @@ tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icô
 tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
 tools\test_log_classifier.cpp          auto-test du classement des journaux
 tools\test_log_io.cpp                  auto-test lecture de queue / fenêtre glissante
+tools\test_update_check.cpp            test hors ligne d'update-check (comparaison + extraction du tag)
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
+AGENTS.md                              consignes du projet (français uniquement)
 CHANGELOG.md                           historique des versions et erreurs/problèmes
+CHANGELOG.en.md                        historique des versions et erreurs/problèmes (anglais)
 README.md                              README français (ce fichier)
 README.en.md                           README anglais
-```
 
 ## Remerciements
 
