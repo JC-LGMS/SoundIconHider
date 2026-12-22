@@ -355,11 +355,11 @@ src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
 src\common\Version.h                  shared version (1.4.0)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
-src\payload\TraySlimPayload.cpp  injected DLL (hook + XAML masking)
-src\injector\TraySlim.cpp        CLI + agent (same source, /DAGENT)
-src\gui\TraySlimGui.cpp          GDI+ UI (theme, accent, language, logs)
-src\TraySlim.rc                  icon resource for the .exe files
-src\TraySlim.ico                 multi-size icon (16 to 256 px)
+src\payload\TraySlimPayload.cpp      injected DLL (hook + XAML masking)
+src\injector\TraySlim.cpp             CLI + agent (same source, /DAGENT)
+src\gui\TraySlimGui.cpp               GDI+ UI (theme, accent, language, logs)
+src\TraySlim.rc                       icon resource for the .exe files
+src\TraySlim.ico                      multi-size icon (16 to 256 px)
 assets\appicon.png                     1024 px source icon
 tools\make_icon.py                     regenerates appicon.png and the .ico (Pillow)
 tools\check_volume_icon.ps1            UIA check of the icon visibility

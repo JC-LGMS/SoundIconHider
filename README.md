@@ -371,11 +371,11 @@ src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
 src\common\Version.h                  version partagée (1.4.0)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
-src\payload\TraySlimPayload.cpp  DLL injectée (hook + masquage XAML)
-src\injector\TraySlim.cpp        CLI + agent (même source, /DAGENT)
-src\gui\TraySlimGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
-src\TraySlim.rc                  ressource icône des .exe
-src\TraySlim.ico                 icône multi-tailles (16 à 256 px)
+src\payload\TraySlimPayload.cpp      DLL injectée (hook + masquage XAML)
+src\injector\TraySlim.cpp             CLI + agent (même source, /DAGENT)
+src\gui\TraySlimGui.cpp               interface graphique GDI+ (thème, accent, langue, journaux)
+src\TraySlim.rc                       ressource icône des .exe
+src\TraySlim.ico                      icône multi-tailles (16 à 256 px)
 assets\appicon.png                     source 1024 px de l'icône
 tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
