@@ -3,7 +3,7 @@
 # Smoke test CLI : vérifie les options autostart/log/theme/lang/icons/notify/
 # status/about/version et les codes d'erreur, puis restaure les valeurs
 # d'origine (ne touche pas à Enabled ni aux journaux).
-param([string]$Exe = (Join-Path $PSScriptRoot '..\bin\SoundIconHider.exe'))
+param([string]$Exe = (Join-Path $PSScriptRoot '..\bin\TraySlim.exe'))
 
 $ErrorActionPreference = 'Stop'
 $Exe = [IO.Path]::GetFullPath($Exe)
@@ -12,9 +12,9 @@ if (-not (Test-Path $Exe)) {
   exit 2
 }
 
-$key = 'HKCU:\Software\SoundIconHider'
+$key = 'HKCU:\Software\TraySlim'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$backupFile = Join-Path $env:TEMP 'SoundIconHider-smoke-backup.clixml'
+$backupFile = Join-Path $env:TEMP 'TraySlim-smoke-backup.clixml'
 $failures = 0
 
 function Check([bool]$cond, [string]$label) {
@@ -34,9 +34,9 @@ function Get-RegDword([string]$name) {
 }
 
 function Get-RunValue {
-  $item = Get-ItemProperty $runKey -Name SoundIconHider -ErrorAction SilentlyContinue
+  $item = Get-ItemProperty $runKey -Name TraySlim -ErrorAction SilentlyContinue
   if ($null -eq $item) { return $null }
-  return [string]$item.SoundIconHider
+  return [string]$item.TraySlim
 }
 
 function Restore-Values($values) {
@@ -53,9 +53,9 @@ function Restore-Values($values) {
     }
   }
   if ($null -eq $values.Run) {
-    Remove-ItemProperty $runKey -Name SoundIconHider -ErrorAction SilentlyContinue
+    Remove-ItemProperty $runKey -Name TraySlim -ErrorAction SilentlyContinue
   } else {
-    Set-ItemProperty $runKey -Name SoundIconHider -Value ([string]$values.Run) -Type String
+    Set-ItemProperty $runKey -Name TraySlim -Value ([string]$values.Run) -Type String
   }
 }
 
@@ -108,11 +108,11 @@ try {
   $r = Invoke-Cli @('lang', 'rose')
   Check ($r.Code -eq 2) 'lang invalide -> code 2'
   $r = Invoke-Cli @('version')
-  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider 1\.3\.1') 'version'
+  Check ($r.Code -eq 0 -and $r.Out -match 'TraySlim 1\.4\.0') 'version'
   $r = Invoke-Cli @('--version')
-  Check ($r.Code -eq 0 -and $r.Out -match '1\.3\.1') '--version'
+  Check ($r.Code -eq 0 -and $r.Out -match '1\.4\.0') '--version'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'Version\s*:\s*1\.3\.1') 'status affiche la version'
+  Check ($r.Out -match 'Version\s*:\s*1\.4\.0') 'status affiche la version'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')
@@ -124,7 +124,7 @@ try {
   $r = Invoke-Cli @('autostart', 'off')
   Check ($r.Code -eq 0 -and $null -eq (Get-RunValue)) 'autostart off -> cle Run absente'
   $r = Invoke-Cli @('autostart', 'on')
-  Check ($r.Code -eq 0 -and (Get-RunValue) -match 'SoundIconHiderAgent\.exe') 'autostart on -> cle Run presente'
+  Check ($r.Code -eq 0 -and (Get-RunValue) -match 'TraySlimAgent\.exe') 'autostart on -> cle Run presente'
   $r = Invoke-Cli @('autostart', 'peut-etre')
   Check ($r.Code -eq 2) 'autostart invalide -> code 2'
   $r = Invoke-Cli @('log', 'peut-etre')
@@ -169,9 +169,9 @@ try {
   Check ($r.Out -match '(Notification|Notification)') 'status affiche la notification'
   $r = Invoke-Cli @('about')
   Check ($r.Code -eq 0 -and $r.Out -match 'GPL-3\.0-or-later' -and
-         $r.Out -match 'github\.com/JC-LGMS/SoundIconHider') 'about'
+         $r.Out -match 'github\.com/JC-LGMS/TraySlim') 'about'
   $r = Invoke-Cli @('log', 'path')
-  Check ($r.Code -eq 0 -and $r.Out -match 'SoundIconHider') 'log path'
+  Check ($r.Code -eq 0 -and $r.Out -match 'TraySlim') 'log path'
   $r = Invoke-Cli @('log', 'clear')
   Check ($r.Code -eq 2 -and $r.Out -match '--yes') 'log clear sans --yes -> code 2'
   $r = Invoke-Cli @('log', 'clear', '--yes', 'extra')

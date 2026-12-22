@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SoundIconHiderPayload.cpp
-// Injecté dans explorer.exe par SoundIconHider.exe.
+// TraySlimPayload.cpp
+// Injecté dans explorer.exe par TraySlim.exe.
 // Masque l'icône de volume de la barre d'état système (zone de notification).
 //
 // Principe : Windows 11 (24H2+) ne permet plus de masquer les icônes système
@@ -95,17 +95,17 @@ constexpr double kTaskbarAdaptiveMaxWidth = 180.0;
 // En dessous de cette largeur, le libellé est masqué (icône seule).
 constexpr double kTaskbarLabelMinWidth = 48.0;
 
-using sih::kRegSubKey;
+using trayslim::kRegSubKey;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
 constexpr wchar_t kTaskbarModule[] = L"Taskbar.View.dll";
 constexpr ULONGLONG kMaxLogFileBytes = 2ULL << 20;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
-    return sih::Tr(sih::ResolveLang(), fr, en);
+    return trayslim::Tr(trayslim::ResolveLang(), fr, en);
 }
 
 // ---------------------------------------------------------------------------
-// Journal de debug (activé par HKCU\Software\SoundIconHider\Log = 1)
+// Journal de debug (activé par HKCU\Software\TraySlim\Log = 1)
 // ---------------------------------------------------------------------------
 std::atomic<bool> g_logEnabled{false};
 
@@ -123,7 +123,7 @@ void Log(const wchar_t* fmt, ...) {
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH)) {
         return;
     }
-    std::wstring dir = std::wstring(path) + L"\\SoundIconHider";
+    std::wstring dir = std::wstring(path) + L"\\TraySlim";
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring file = dir + L"\\payload.log";
     WIN32_FILE_ATTRIBUTE_DATA attr{};
@@ -1502,7 +1502,7 @@ void HookTaskbarView(HMODULE module, bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Surveillance de HKCU\Software\SoundIconHider\Enabled
+// Surveillance de HKCU\Software\TraySlim\Enabled
 // ---------------------------------------------------------------------------
 DWORD WINAPI SettingsWatcherThread(LPVOID) {
     DWORD lastKick = ReadRegDword(L"Kick", 0);
@@ -1563,6 +1563,7 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
 // Initialisation (thread dédié, pas dans le loader lock)
 // ---------------------------------------------------------------------------
 DWORD WINAPI InitThread(LPVOID) {
+    trayslim::MigrateLegacySettings();
     g_logEnabled.store(ReadRegDword(L"Log", 0) != 0);
     g_enabled.store(ReadRegDword(L"Enabled", 0) != 0);
     g_hideIcons.store(ReadRegDword(L"HideIcons", kIconsDefault) & 7);

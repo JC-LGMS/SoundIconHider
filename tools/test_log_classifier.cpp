@@ -9,8 +9,8 @@ namespace {
 
 int g_failures = 0;
 
-void Expect(const wchar_t* line, sih::LogSeverity expected, const char* name) {
-    const sih::LogSeverity got = sih::ClassifyLogLine(line);
+void Expect(const wchar_t* line, trayslim::LogSeverity expected, const char* name) {
+    const trayslim::LogSeverity got = trayslim::ClassifyLogLine(line);
     if (got != expected) {
         std::printf("FAIL %s\n", name);
         ++g_failures;
@@ -20,9 +20,9 @@ void Expect(const wchar_t* line, sih::LogSeverity expected, const char* name) {
 }  // namespace
 
 int wmain() {
-    const sih::LogSeverity Error = sih::LogSeverity::Error;
-    const sih::LogSeverity Normal = sih::LogSeverity::Normal;
-    const sih::LogSeverity Warning = sih::LogSeverity::Warning;
+    const trayslim::LogSeverity Error = trayslim::LogSeverity::Error;
+    const trayslim::LogSeverity Normal = trayslim::LogSeverity::Normal;
+    const trayslim::LogSeverity Warning = trayslim::LogSeverity::Warning;
 
     // Erreurs françaises (dont la majuscule accentuée « Échec »).
     Expect(L"12:00:00.000 injection pid=123 -> echec (step=2 err=5)", Error,

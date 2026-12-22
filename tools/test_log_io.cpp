@@ -42,12 +42,12 @@ bool WriteBytes(const std::wstring& path, const void* data, size_t size) {
 std::wstring TempPath(const wchar_t* suffix) {
     wchar_t dir[MAX_PATH];
     GetTempPathW(MAX_PATH, dir);
-    return std::wstring(dir) + L"SoundIconHider-test-" +
+    return std::wstring(dir) + L"TraySlim-test-" +
            std::to_wstring(GetCurrentProcessId()) + suffix;
 }
 
 void TestWindowUpdate() {
-    using sih::ComputeLogWindowUpdate;
+    using trayslim::ComputeLogWindowUpdate;
     {
         const std::wstring oldText = L"a\r\nb\r\n";
         const std::wstring text = L"a\r\nb\r\nc\r\n";
@@ -88,7 +88,7 @@ void TestReadLogUtf8() {
         content += line;
     }
     Check(WriteBytes(path, content.data(), content.size()), "write utf8 file");
-    const std::wstring text = sih::ReadLog(path, 250);
+    const std::wstring text = trayslim::ReadLog(path, 250);
     Check(CountLines(text) == 250, "utf8 300 lines -> 250");
     Check(text.rfind(L"line 051\r\n", 0) == 0, "utf8 first kept line 051");
     const size_t last = text.rfind(L"line 300\r\n");
@@ -113,10 +113,10 @@ void TestReadLogUtf8Large() {
         content += block;  // > 1 Mio
     }
     content += "22:59:59.000 LAST-UTF8-LINE\n";
-    Check(content.size() > sih::kLogTailBytes, "utf8 large > 1 MiB");
+    Check(content.size() > trayslim::kLogTailBytes, "utf8 large > 1 MiB");
     Check(WriteBytes(path, content.data(), content.size()),
           "write utf8 large file");
-    const std::wstring text = sih::ReadLog(path, 250);
+    const std::wstring text = trayslim::ReadLog(path, 250);
     Check(CountLines(text) == 250, "utf8 large -> 250 lines");
     const std::wstring expected = L"LAST-UTF8-LINE\r\n";
     Check(text.size() >= expected.size() &&
@@ -139,11 +139,11 @@ void TestReadLogUtf16Large() {
         content += L"\r\n";
     }
     content += L"22:59:59.000 [pid 9999] LAST-UTF16-LINE\r\n";
-    Check(content.size() * sizeof(wchar_t) > sih::kLogTailBytes,
+    Check(content.size() * sizeof(wchar_t) > trayslim::kLogTailBytes,
           "utf16 large > 1 MiB");
     Check(WriteBytes(path, content.data(), content.size() * sizeof(wchar_t)),
           "write utf16 large file");
-    const std::wstring text = sih::ReadLog(path, 250);
+    const std::wstring text = trayslim::ReadLog(path, 250);
     Check(CountLines(text) == 250, "utf16 large -> 250 lines");
     const size_t last = text.rfind(L"LAST-UTF16-LINE\r\n");
     Check(last != std::wstring::npos &&
@@ -160,7 +160,7 @@ int wmain() {
     TestReadLogUtf8();
     TestReadLogUtf8Large();
     TestReadLogUtf16Large();
-    Check(sih::ReadLog(TempPath(L"-missing.log"), 250).empty(),
+    Check(trayslim::ReadLog(TempPath(L"-missing.log"), 250).empty(),
           "missing file");
 
     if (g_failures == 0) {

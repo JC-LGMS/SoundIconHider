@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Génère assets/appicon.png et src/SoundIconHider.ico (aucune dépendance hors Pillow)."""
+"""Génère assets/appicon.png et src/TraySlim.ico (aucune dépendance hors Pillow)."""
 from pathlib import Path
 from PIL import Image, ImageDraw
 
@@ -71,12 +71,12 @@ def main():
 
     rendered = [render(s) for s in SIZES]
     rendered[-1].save(
-        ROOT / "src" / "SoundIconHider.ico",
+        ROOT / "src" / "TraySlim.ico",
         format="ICO",
         sizes=[(s, s) for s in SIZES],
         append_images=rendered[:-1],
     )
-    print("OK", ROOT / "assets" / "appicon.png", ROOT / "src" / "SoundIconHider.ico")
+    print("OK", ROOT / "assets" / "appicon.png", ROOT / "src" / "TraySlim.ico")
 
 
 if __name__ == "__main__":

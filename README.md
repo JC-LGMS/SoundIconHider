@@ -1,4 +1,4 @@
-# SoundIconHider
+# TraySlim
 
 **Français** | [English](README.en.md)
 
@@ -11,6 +11,14 @@ système (Volume / Réseau / Batterie) : Paramètres → Personnalisation → Ba
 des tâches ne liste plus que Emoji et Menu Affichage, et l'ancienne valeur
 `HideSCAVolume` n'a plus d'effet. Cet outil agit directement sur l'interface
 XAML de la barre des tâches.
+
+## Téléchargement
+
+Les versions publiées sont disponibles dans les
+[releases GitHub](https://github.com/JC-LGMS/TraySlim/releases) (archive
+`TraySlim-vX.Y.Z.zip` avec les exécutables, la DLL payload, la licence et la
+documentation). Chaque tag `v*` déclenche la création automatique d’une release
+par GitHub Actions.
 
 ## Fonctionnalités
 
@@ -31,7 +39,7 @@ XAML de la barre des tâches.
   avertissements sont mis en évidence), **noms de fichiers de journaux
   cliquables** (ouvre l'explorateur sur le fichier) et **poubelle avec
   confirmation** pour vider les journaux, panneau **« À propos »**, bouton
-  **Installer / Désinstaller** dans `%LOCALAPPDATA%\Programs\SoundIconHider`
+  **Installer / Désinstaller** dans `%LOCALAPPDATA%\Programs\TraySlim`
   avec un **« ? » d'aide** (infobulle expliquant l'installation), numéro de
   version centré en pied de fenêtre, thème clair/sombre `Auto` ou manuel (avec
   palette système en mode Contraste élevé) reprenant la couleur d'accentuation
@@ -58,35 +66,35 @@ XAML de la barre des tâches.
 ```powershell
 cd bin
 
-.\SoundIconHiderGui.exe              # interface graphique
-.\SoundIconHider.exe on              # masque les icônes choisies + démarre l'agent + démarrage auto
-.\SoundIconHider.exe off             # restaure les icônes + retire le démarrage auto
-.\SoundIconHider.exe status          # état complet
-.\SoundIconHider.exe on --log        # idem "on" en activant les journaux de diagnostic
-.\SoundIconHider.exe icons           # affiche les icônes choisies
-.\SoundIconHider.exe icons volume    # Volume seul (défaut)
-.\SoundIconHider.exe icons volume,network,battery   # combinaison (ou all / none)
-.\SoundIconHider.exe autostart on    # active le démarrage de l'agent avec Windows
-.\SoundIconHider.exe autostart off   # retire le démarrage avec Windows
-.\SoundIconHider.exe log on          # active les journaux de diagnostic (à chaud)
-.\SoundIconHider.exe log off         # désactive les journaux de diagnostic (à chaud)
-.\SoundIconHider.exe log path        # dossier des journaux
-.\SoundIconHider.exe log open        # ouvre le dossier des journaux dans l'explorateur
-.\SoundIconHider.exe log clear --yes # vide agent.log / payload.log et leurs .old
-.\SoundIconHider.exe notify on       # active la notification d'échec (défaut)
-.\SoundIconHider.exe notify off      # désactive la notification d'échec
-.\SoundIconHider.exe compact on      # réduit les boutons des applications jusqu'aux icônes quand la barre est pleine
-.\SoundIconHider.exe compact off     # boutons Windows par défaut
-.\SoundIconHider.exe theme auto      # thème de l'interface : suit Windows
-.\SoundIconHider.exe theme light     # thème clair (alias : clair)
-.\SoundIconHider.exe theme dark      # thème sombre (alias : sombre)
-.\SoundIconHider.exe lang auto       # langue : suit Windows
-.\SoundIconHider.exe lang fr         # français (alias : francais, french)
-.\SoundIconHider.exe lang en         # anglais (alias : english, anglais)
-.\SoundIconHider.exe about           # informations, licence, dépôt, remerciements
-.\SoundIconHider.exe install         # copie dans %LOCALAPPDATA%\Programs\SoundIconHider + clé Run
-.\SoundIconHider.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés
-.\SoundIconHider.exe version         # version (alias : --version, -v)
+.\TraySlimGui.exe              # interface graphique
+.\TraySlim.exe on              # masque les icônes choisies + démarre l'agent + démarrage auto
+.\TraySlim.exe off             # restaure les icônes + retire le démarrage auto
+.\TraySlim.exe status          # état complet
+.\TraySlim.exe on --log        # idem "on" en activant les journaux de diagnostic
+.\TraySlim.exe icons           # affiche les icônes choisies
+.\TraySlim.exe icons volume    # Volume seul (défaut)
+.\TraySlim.exe icons volume,network,battery   # combinaison (ou all / none)
+.\TraySlim.exe autostart on    # active le démarrage de l'agent avec Windows
+.\TraySlim.exe autostart off   # retire le démarrage avec Windows
+.\TraySlim.exe log on          # active les journaux de diagnostic (à chaud)
+.\TraySlim.exe log off         # désactive les journaux de diagnostic (à chaud)
+.\TraySlim.exe log path        # dossier des journaux
+.\TraySlim.exe log open        # ouvre le dossier des journaux dans l'explorateur
+.\TraySlim.exe log clear --yes # vide agent.log / payload.log et leurs .old
+.\TraySlim.exe notify on       # active la notification d'échec (défaut)
+.\TraySlim.exe notify off      # désactive la notification d'échec
+.\TraySlim.exe compact on      # réduit les boutons des applications jusqu'aux icônes quand la barre est pleine
+.\TraySlim.exe compact off     # boutons Windows par défaut
+.\TraySlim.exe theme auto      # thème de l'interface : suit Windows
+.\TraySlim.exe theme light     # thème clair (alias : clair)
+.\TraySlim.exe theme dark      # thème sombre (alias : sombre)
+.\TraySlim.exe lang auto       # langue : suit Windows
+.\TraySlim.exe lang fr         # français (alias : francais, french)
+.\TraySlim.exe lang en         # anglais (alias : english, anglais)
+.\TraySlim.exe about           # informations, licence, dépôt, remerciements
+.\TraySlim.exe install         # copie dans %LOCALAPPDATA%\Programs\TraySlim + clé Run
+.\TraySlim.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés
+.\TraySlim.exe version         # version (alias : --version, -v)
 ```
 
 Toutes les options de l'interface graphique sont accessibles en ligne de
@@ -105,13 +113,13 @@ GUI/CLI :
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
-| Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\SoundIconHider`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `SoundIconHider 1.3.1` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
+| Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim 1.4.0` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
 | État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
 
-- `on` écrit `HKCU\Software\SoundIconHider\Enabled=1`, installe la valeur
-  `SoundIconHider` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-  (lance `SoundIconHiderAgent.exe` à l'ouverture de session) et injecte le
+- `on` écrit `HKCU\Software\TraySlim\Enabled=1`, installe la valeur
+  `TraySlim` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  (lance `TraySlimAgent.exe` à l'ouverture de session) et injecte le
   payload dans `explorer.exe`. Il ne modifie pas le réglage des journaux,
   sauf avec `--log` qui l'active (`Log=1`), ni le choix des icônes.
 - `off` remet `Enabled=0` : le payload restaure immédiatement les icônes qu'il
@@ -128,10 +136,10 @@ GUI/CLI :
   à chaque mise à jour des boutons) ; `compact off` restaure les libellés et
   largeurs d'origine. Le réglage n'agit que lorsque le masquage est activé
   (`on`).
-- `install` copie `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
-  `SoundIconHiderGui.exe` et `SoundIconHiderPayload.dll` dans
-  `%LOCALAPPDATA%\Programs\SoundIconHider` (aucune élévation), crée le
-  raccourci `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SoundIconHider.lnk`
+- `install` copie `TraySlim.exe`, `TraySlimAgent.exe`,
+  `TraySlimGui.exe` et `TraySlimPayload.dll` dans
+  `%LOCALAPPDATA%\Programs\TraySlim` (aucune élévation), crée le
+  raccourci `%APPDATA%\Microsoft\Windows\Start Menu\Programs\TraySlim.lnk`
   vers l'interface installée et fait pointer la clé Run vers l'agent installé,
   sans lancer ni fermer l'application en cours ; `uninstall` désactive le
   masquage, retire le démarrage auto et le raccourci. Si un fichier installé
@@ -141,7 +149,7 @@ GUI/CLI :
   et les journaux sont conservés.
 - L'interface graphique n'active pas les journaux à l'ouverture : elle
   conserve le réglage `Log` existant (utiliser `log on|off` pour le changer),
-  et appelle `SoundIconHider.exe on --log` / `off` (une activation via
+  et appelle `TraySlim.exe on --log` / `off` (une activation via
   l'interface active donc les journaux). L'interrupteur « Démarrer
   avec Windows » pilote uniquement la clé Run, sans couper l'agent en cours ;
   son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
@@ -155,12 +163,18 @@ GUI/CLI :
 Activés par `on --log`, `log on`, ou par une activation via l'interface
 graphique (modifiable à chaud sans redémarrer explorer) :
 
-- `%LOCALAPPDATA%\SoundIconHider\agent.log`
-- `%LOCALAPPDATA%\SoundIconHider\payload.log`
-- `HKCU\Software\SoundIconHider` : `Enabled`, `HideIcons`, `Notify`,
+- `%LOCALAPPDATA%\TraySlim\agent.log`
+- `%LOCALAPPDATA%\TraySlim\payload.log`
+- `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`, `Notify`,
   `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
+
+Migration : au premier lancement de TraySlim, les valeurs de
+`HKCU\Software\SoundIconHider` sont copiées vers `HKCU\Software\TraySlim`,
+puis l'ancienne clé et l'ancienne valeur Run sont supprimées ; le dossier de
+journaux et le raccourci du menu Démarrer de l'ancien nom sont migrés ou
+supprimés.
 
 Les journaux sont limités à ~2 Mio (rotation de l'ancien fichier en `.old`) et
 l'interface n'en lit que la fin (dernières 250 lignes). Dans l'interface, les
@@ -171,9 +185,9 @@ que `log clear --yes`).
 
 ## Fonctionnement
 
-1. `SoundIconHiderAgent.exe` (agent résident, sans fenêtre) repère le
+1. `TraySlimAgent.exe` (agent résident, sans fenêtre) repère le
    processus `explorer.exe` qui possède `Shell_TrayWnd` et y injecte
-   `SoundIconHiderPayload.dll` (`OpenProcess` + `CreateRemoteThread` +
+   `TraySlimPayload.dll` (`OpenProcess` + `CreateRemoteThread` +
    `LoadLibraryW`, même utilisateur).
 2. Le payload détecte automatiquement le constructeur
    `winrt::SystemTray::implementation::IconView::IconView(void)` dans
@@ -239,26 +253,26 @@ Prérequis :
 - MinHook 1.3.3 vendorisé dans `third_party\minhook` (BSD 2-Clause,
   `third_party\minhook\LICENSE.txt`).
 
-Sorties dans `bin\` : `SoundIconHider.exe` (CLI), `SoundIconHiderAgent.exe`
-(agent, sous-système Windows), `SoundIconHiderGui.exe` (interface graphique) et
-`SoundIconHiderPayload.dll`.
+Sorties dans `bin\` : `TraySlim.exe` (CLI), `TraySlimAgent.exe`
+(agent, sous-système Windows), `TraySlimGui.exe` (interface graphique) et
+`TraySlimPayload.dll`.
 
 Fermer l'interface et l'agent avant de recompiler (leurs `.exe` en cours
-d'exécution sont verrouillés par Windows). Si `SoundIconHiderPayload.dll` est
+d'exécution sont verrouillés par Windows). Si `TraySlimPayload.dll` est
 déjà chargé dans explorer, le script ne peut pas l'écraser : il enregistre le
-nouveau fichier en `bin\SoundIconHiderPayload.dll.new` et affiche un
+nouveau fichier en `bin\TraySlimPayload.dll.new` et affiche un
 avertissement. Procédure :
 
 ```powershell
-.\bin\SoundIconHider.exe off
+.\bin\TraySlim.exe off
 Stop-Process -Name explorer -Force   # ou fermer la session
 # attendre le redémarrage d'explorer, relancer build.cmd, puis :
-.\bin\SoundIconHider.exe on
+.\bin\TraySlim.exe on
 ```
 
 ## Compatibilité
 
-`SystemTray.dll` ciblée (vérifiée dans `src\payload\SoundIconHiderPayload.cpp`) :
+`SystemTray.dll` ciblée (vérifiée dans `src\payload\TraySlimPayload.cpp`) :
 
 | Élément | Valeur |
 |---|---|
@@ -352,16 +366,16 @@ Limites connues :
 
 ```
 build.cmd                              compilation (ressource icône incluse)
-.github\workflows\build.yml            CI GitHub Actions (build + tests)
+.github\workflows\build.yml            CI GitHub Actions (build + tests + release sur tag v*)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.3.1)
+src\common\Version.h                  version partagée (1.4.0)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
-src\payload\SoundIconHiderPayload.cpp  DLL injectée (hook + masquage XAML)
-src\injector\SoundIconHider.cpp        CLI + agent (même source, /DAGENT)
-src\gui\SoundIconHiderGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
-src\SoundIconHider.rc                  ressource icône des .exe
-src\SoundIconHider.ico                 icône multi-tailles (16 à 256 px)
+src\payload\TraySlimPayload.cpp  DLL injectée (hook + masquage XAML)
+src\injector\TraySlim.cpp        CLI + agent (même source, /DAGENT)
+src\gui\TraySlimGui.cpp          interface graphique GDI+ (thème, accent, langue, journaux)
+src\TraySlim.rc                  ressource icône des .exe
+src\TraySlim.ico                 icône multi-tailles (16 à 256 px)
 assets\appicon.png                     source 1024 px de l'icône
 tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône

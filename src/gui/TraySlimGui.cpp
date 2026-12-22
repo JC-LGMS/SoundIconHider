@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SoundIconHiderGui.cpp — interface Win32 moderne (GDI+) : activer/désactiver,
+// TraySlimGui.cpp — interface Win32 moderne (GDI+) : activer/désactiver,
 // démarrage avec Windows, état et journaux.
-// Réutilise SoundIconHider.exe (on --log / off) pour la logique d'activation.
+// Réutilise TraySlim.exe (on --log / off) pour la logique d'activation.
 
 #include <windows.h>
 #include <commctrl.h>
@@ -30,18 +30,18 @@
 namespace {
 
 using namespace Gdiplus;
-using sih::ClassifyLogLine;
-using sih::ComputeLogWindowUpdate;
-using sih::LogSeverity;
-using sih::LogWindowUpdate;
-using sih::ReadLog;
+using trayslim::ClassifyLogLine;
+using trayslim::ComputeLogWindowUpdate;
+using trayslim::LogSeverity;
+using trayslim::LogWindowUpdate;
+using trayslim::ReadLog;
 
-using sih::kRegSubKey;
+using trayslim::kRegSubKey;
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"SoundIconHider";
-constexpr wchar_t kMutexName[] = L"Local\\SoundIconHiderAgent";
-constexpr wchar_t kWindowClass[] = L"SoundIconHiderGuiWindow";
+constexpr wchar_t kRunValue[] = L"TraySlim";
+constexpr wchar_t kMutexName[] = L"Local\\TraySlimAgent";
+constexpr wchar_t kWindowClass[] = L"TraySlimGuiWindow";
 constexpr UINT_PTR kTimerId = 1;
 constexpr int kIdToggle = 101;
 constexpr int kIdAutostart = 102;
@@ -65,8 +65,8 @@ constexpr int kIdCompact = 119;
 constexpr DWORD kIconVolume = 1;
 constexpr DWORD kIconNetwork = 2;
 constexpr DWORD kIconBattery = 4;
-constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/SoundIconHider";
-constexpr wchar_t kAboutClass[] = L"SoundIconHiderAbout";
+constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/TraySlim";
+constexpr wchar_t kAboutClass[] = L"TraySlimAbout";
 constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 480;
 constexpr int kMinHeight = 810;
@@ -154,7 +154,7 @@ struct App {
     Theme theme;
     int themeMode = 0;
     bool themeReady = false;
-    sih::Lang lang = sih::Lang::Fr;
+    trayslim::Lang lang = trayslim::Lang::Fr;
     int langMode = 0;
     bool langReady = false;
     HANDLE child = nullptr;
@@ -189,11 +189,11 @@ RECT g_aboutLink{};
 RECT g_aboutClose{};
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
-    return sih::Tr(g.lang, fr, en);
+    return trayslim::Tr(g.lang, fr, en);
 }
 
 std::wstring WindowTitle() {
-    return std::wstring(L"SoundIconHider") +
+    return std::wstring(L"TraySlim") +
            T(L" — icônes système", L" — system icons");
 }
 
@@ -302,13 +302,13 @@ std::wstring InstallDir() {
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
         return L"";
     }
-    return std::wstring(base) + L"\\Programs\\SoundIconHider";
+    return std::wstring(base) + L"\\Programs\\TraySlim";
 }
 
 bool IsInstalled() {
     const std::wstring dir = InstallDir();
     return !dir.empty() &&
-           GetFileAttributesW((dir + L"\\SoundIconHiderAgent.exe").c_str()) !=
+           GetFileAttributesW((dir + L"\\TraySlimAgent.exe").c_str()) !=
                INVALID_FILE_ATTRIBUTES;
 }
 
@@ -483,10 +483,10 @@ bool ComputeTheme() {
 
 // Relit Lang (0 auto, 1 fr, 2 en) et la langue système ; true si changement.
 bool ComputeLanguage() {
-    const int mode = static_cast<int>(sih::ReadLangValue());
-    const sih::Lang next = mode == 1   ? sih::Lang::Fr
-                           : mode == 2 ? sih::Lang::En
-                                       : sih::SystemLang();
+    const int mode = static_cast<int>(trayslim::ReadLangValue());
+    const trayslim::Lang next = mode == 1   ? trayslim::Lang::Fr
+                           : mode == 2 ? trayslim::Lang::En
+                                       : trayslim::SystemLang();
     const bool changed = !g.langReady || g.langMode != mode || g.lang != next;
     g.langMode = mode;
     g.lang = next;
@@ -579,7 +579,7 @@ bool LaunchCli(const std::wstring& exe, const wchar_t* args,
 }
 
 int RunCliWaitCode(const wchar_t* args) {
-    const std::wstring exe = ModulePath(L"SoundIconHider.exe");
+    const std::wstring exe = ModulePath(L"TraySlim.exe");
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return -1;
     }
@@ -618,13 +618,13 @@ StatusInfo ReadStatus() {
 }
 
 void ShowError(const wchar_t* text) {
-    MessageBoxW(g.window, text, L"SoundIconHider", MB_ICONWARNING);
+    MessageBoxW(g.window, text, L"TraySlim", MB_ICONWARNING);
 }
 
 std::wstring InstallHelpText() {
     return T(
-        L"Installer copie SoundIconHider dans %LOCALAPPDATA%\\Programs\\SoundIconHider, crée un raccourci dans le menu Démarrer et active le démarrage avec Windows, sans droits administrateur. Une fois installé, le même bouton permet de désinstaller (masquage désactivé, démarrage auto et raccourci retirés, journaux conservés).",
-        L"Install copies SoundIconHider to %LOCALAPPDATA%\\Programs\\SoundIconHider, creates a Start Menu shortcut and enables startup with Windows, without administrator rights. Once installed, the same button uninstalls it (masking disabled, autostart and shortcut removed, logs kept).");
+        L"Installer copie TraySlim dans %LOCALAPPDATA%\\Programs\\TraySlim, crée un raccourci dans le menu Démarrer et active le démarrage avec Windows, sans droits administrateur. Une fois installé, le même bouton permet de désinstaller (masquage désactivé, démarrage auto et raccourci retirés, journaux conservés).",
+        L"Install copies TraySlim to %LOCALAPPDATA%\\Programs\\TraySlim, creates a Start Menu shortcut and enables startup with Windows, without administrator rights. Once installed, the same button uninstalls it (masking disabled, autostart and shortcut removed, logs kept).");
 }
 
 void UpdateInstallTooltip() {
@@ -673,7 +673,7 @@ std::wstring LogDir() {
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
         return L"";
     }
-    return std::wstring(base) + L"\\SoundIconHider";
+    return std::wstring(base) + L"\\TraySlim";
 }
 
 bool ClearLogs() {
@@ -1509,7 +1509,7 @@ void PaintWindow(HWND hwnd) {
     // Numéro de version centré en pied de fenêtre.
     {
         RECT versionRect = layout.footer;
-        DrawLabel(mem, L"v" SIH_VERSION_WSTRING, versionRect, g.fontSmall,
+        DrawLabel(mem, L"v" TRAYSLIM_VERSION_WSTRING, versionRect, g.fontSmall,
                   g.theme.muted,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
@@ -1746,16 +1746,16 @@ void RefreshLanguage() {
 }
 
 void RunCli(const wchar_t* args) {
-    const std::wstring exe = ModulePath(L"SoundIconHider.exe");
+    const std::wstring exe = ModulePath(L"TraySlim.exe");
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        ShowError(T(L"SoundIconHider.exe est introuvable à côté de l'interface.",
-                    L"SoundIconHider.exe was not found next to the interface."));
+        ShowError(T(L"TraySlim.exe est introuvable à côté de l'interface.",
+                    L"TraySlim.exe was not found next to the interface."));
         return;
     }
     PROCESS_INFORMATION pi{};
     if (!LaunchCli(exe, args, pi)) {
-        ShowError(T(L"Impossible de lancer SoundIconHider.exe.",
-                    L"Unable to start SoundIconHider.exe."));
+        ShowError(T(L"Impossible de lancer TraySlim.exe.",
+                    L"Unable to start TraySlim.exe."));
         return;
     }
     CloseHandle(pi.hThread);
@@ -1953,13 +1953,13 @@ void PaintAbout(HWND hwnd) {
 
     HFONT titleFont = MakeFont(Px(22), 700, L"Segoe UI");
     RECT r = {textLeft, y, width - pad, y + Px(32)};
-    DrawLabel(mem, L"SoundIconHider", r, titleFont, g.theme.text,
+    DrawLabel(mem, L"TraySlim", r, titleFont, g.theme.text,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     DeleteObject(titleFont);
     y += Px(32);
 
     r = {textLeft, y, width - pad, y + Px(20)};
-    DrawLabel(mem, std::wstring(L"Version ") + SIH_VERSION_WSTRING, r,
+    DrawLabel(mem, std::wstring(L"Version ") + TRAYSLIM_VERSION_WSTRING, r,
               g.fontSmall, g.theme.muted,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     y += Px(26);
@@ -2107,7 +2107,7 @@ void ShowAbout() {
     EnableWindow(g.window, FALSE);
     g_aboutWindow = CreateWindowExW(
         WS_EX_DLGMODALFRAME, kAboutClass,
-        T(L"À propos de SoundIconHider", L"About SoundIconHider"),
+        T(L"À propos de TraySlim", L"About TraySlim"),
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, x, y, w, h, g.window,
         nullptr, inst, nullptr);
     if (!g_aboutWindow) {
@@ -2515,9 +2515,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (installed &&
                 MessageBoxW(
                     hwnd,
-                    T(L"Désinstaller SoundIconHider ?\nLe masquage sera désactivé, le démarrage automatique et le raccourci du menu Démarrer retirés, et les fichiers installés supprimés. Les journaux sont conservés.",
-                      L"Uninstall SoundIconHider?\nMasking will be disabled, autostart and the Start menu shortcut removed, and installed files deleted. Logs are kept."),
-                    L"SoundIconHider",
+                    T(L"Désinstaller TraySlim ?\nLe masquage sera désactivé, le démarrage automatique et le raccourci du menu Démarrer retirés, et les fichiers installés supprimés. Les journaux sont conservés.",
+                      L"Uninstall TraySlim?\nMasking will be disabled, autostart and the Start menu shortcut removed, and installed files deleted. Logs are kept."),
+                    L"TraySlim",
                     MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
                 return 0;
             }
@@ -2525,11 +2525,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 RunCliWaitCode(installed ? L"uninstall" : L"install");
             if (code != 0) {
                 if (installed) {
-                    ShowError(T(L"Désinstallation incomplète : le masquage et le démarrage automatique ont été retirés, mais certains fichiers installés sont utilisés. Fermez SoundIconHider puis supprimez %LOCALAPPDATA%\\Programs\\SoundIconHider.",
-                                L"Uninstall incomplete: masking and autostart were removed, but some installed files are in use. Close SoundIconHider then delete %LOCALAPPDATA%\\Programs\\SoundIconHider."));
+                    ShowError(T(L"Désinstallation incomplète : le masquage et le démarrage automatique ont été retirés, mais certains fichiers installés sont utilisés. Fermez TraySlim puis supprimez %LOCALAPPDATA%\\Programs\\TraySlim.",
+                                L"Uninstall incomplete: masking and autostart were removed, but some installed files are in use. Close TraySlim then delete %LOCALAPPDATA%\\Programs\\TraySlim."));
                 } else {
-                    ShowError(T(L"Installation impossible : vérifiez que les fichiers de SoundIconHider sont présents et que SoundIconHider.exe peut être lancé.",
-                                L"Installation failed: check that SoundIconHider files are present and SoundIconHider.exe can run."));
+                    ShowError(T(L"Installation impossible : vérifiez que les fichiers de TraySlim sont présents et que TraySlim.exe peut être lancé.",
+                                L"Installation failed: check that TraySlim files are present and TraySlim.exe can run."));
                 }
             }
             Refresh();
@@ -2539,9 +2539,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                    HIWORD(wParam) == BN_CLICKED) {
             if (MessageBoxW(
                     hwnd,
-                    T(L"Vider les journaux de diagnostic de SoundIconHider ?\nLes fichiers agent.log, payload.log et leurs archives .old seront supprimés.",
-                      L"Clear SoundIconHider diagnostic logs?\nThe agent.log, payload.log files and their .old archives will be deleted."),
-                    L"SoundIconHider",
+                    T(L"Vider les journaux de diagnostic de TraySlim ?\nLes fichiers agent.log, payload.log et leurs archives .old seront supprimés.",
+                      L"Clear TraySlim diagnostic logs?\nThe agent.log, payload.log files and their .old archives will be deleted."),
+                    L"TraySlim",
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
                 if (!ClearLogs()) {
                     ShowError(T(L"Impossible de supprimer certains journaux (fichiers utilisés). Fermez l'agent et l'interface puis réessayez.",
@@ -2641,6 +2641,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    trayslim::MigrateLegacySettings();
     // Conscience DPI par moniteur (v2) : l'interface s'adapte à chaque écran.
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
         SetProcessDPIAware();

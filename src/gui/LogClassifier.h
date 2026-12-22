@@ -7,7 +7,7 @@
 
 #include <string>
 
-namespace sih {
+namespace trayslim {
 
 enum class LogSeverity { Normal, Warning, Error };
 
@@ -41,4 +41,4 @@ inline LogSeverity ClassifyLogLine(const std::wstring& line) {
     return LogSeverity::Normal;
 }
 
-}  // namespace sih
+}  // namespace trayslim

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace sih {
+namespace trayslim {
 
 constexpr size_t kLogTailBytes = 1024 * 1024;
 constexpr size_t kLogChunkBytes = 64 * 1024;
@@ -239,4 +239,4 @@ inline LogWindowUpdate ComputeLogWindowUpdate(const std::wstring& oldText,
     return update;
 }
 
-}  // namespace sih
+}  // namespace trayslim

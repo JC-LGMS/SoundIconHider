@@ -23,7 +23,7 @@ if not exist bin mkdir bin
 
 set "CWINRT=%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt"
 
-rc /nologo /I src /fo build\SoundIconHider.res src\SoundIconHider.rc
+rc /nologo /I src /fo build\TraySlim.res src\TraySlim.rc
 if errorlevel 1 exit /b 1
 
 cl /nologo /c /O2 /MT /TC /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN ^
@@ -38,35 +38,35 @@ if errorlevel 1 exit /b 1
 cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
   /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS ^
   /I"third_party\minhook\include" /I"%CWINRT%" ^
-  src\payload\SoundIconHiderPayload.cpp ^
+  src\payload\TraySlimPayload.cpp ^
   build\buffer.obj build\hde64.obj build\hook.obj build\trampoline.obj ^
-  /Fo:build\SoundIconHiderPayload.obj ^
-  /LD /Fe:build\SoundIconHiderPayload.dll ^
-  /link /DLL /OUT:build\SoundIconHiderPayload.dll windowsapp.lib user32.lib advapi32.lib ole32.lib
+  /Fo:build\TraySlimPayload.obj ^
+  /LD /Fe:build\TraySlimPayload.dll ^
+  /link /DLL /OUT:build\TraySlimPayload.dll windowsapp.lib user32.lib advapi32.lib ole32.lib
 if errorlevel 1 exit /b 1
 
-copy /Y build\SoundIconHiderPayload.dll bin\SoundIconHiderPayload.dll >nul 2>&1
+copy /Y build\TraySlimPayload.dll bin\TraySlimPayload.dll >nul 2>&1
 if errorlevel 1 (
-  echo ATTENTION : bin\SoundIconHiderPayload.dll est utilise par explorer.
-  echo             Le nouveau fichier est enregistre en bin\SoundIconHiderPayload.dll.new
+  echo ATTENTION : bin\TraySlimPayload.dll est utilise par explorer.
+  echo             Le nouveau fichier est enregistre en bin\TraySlimPayload.dll.new
   echo             Fermez la session ou relancez explorer apres "off" puis relancez ce script.
-  copy /Y build\SoundIconHiderPayload.dll bin\SoundIconHiderPayload.dll.new >nul
+  copy /Y build\TraySlimPayload.dll bin\TraySlimPayload.dll.new >nul
 )
 
 cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
-  src\injector\SoundIconHider.cpp build\SoundIconHider.res ^
-  /Fo:build\SoundIconHiderCli.obj /Fe:bin\SoundIconHider.exe advapi32.lib user32.lib
+  src\injector\TraySlim.cpp build\TraySlim.res ^
+  /Fo:build\TraySlimCli.obj /Fe:bin\TraySlim.exe advapi32.lib user32.lib
 if errorlevel 1 exit /b 1
 
 cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE /DAGENT ^
-  src\injector\SoundIconHider.cpp build\SoundIconHider.res ^
-  /Fo:build\SoundIconHiderAgent.obj /Fe:bin\SoundIconHiderAgent.exe ^
+  src\injector\TraySlim.cpp build\TraySlim.res ^
+  /Fo:build\TraySlimAgent.obj /Fe:bin\TraySlimAgent.exe ^
   /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup advapi32.lib user32.lib
 if errorlevel 1 exit /b 1
 
 cl /nologo /O2 /std:c++17 /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
-  src\gui\SoundIconHiderGui.cpp build\SoundIconHider.res ^
-  /Fo:build\SoundIconHiderGui.obj /Fe:bin\SoundIconHiderGui.exe ^
+  src\gui\TraySlimGui.cpp build\TraySlim.res ^
+  /Fo:build\TraySlimGui.obj /Fe:bin\TraySlimGui.exe ^
   /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /MANIFEST:EMBED advapi32.lib user32.lib gdi32.lib
 if errorlevel 1 exit /b 1
 

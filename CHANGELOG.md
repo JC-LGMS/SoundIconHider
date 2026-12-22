@@ -1,4 +1,4 @@
-# Changelog — SoundIconHider
+# Changelog — TraySlim
 
 Toutes les dates sont au format AAAA-MM-JJ.
 
@@ -26,9 +26,9 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 et `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) et détecte les fonctions par signature ; avec une autre version, le hook concerné refuse de s'installer (masquage ou mode compact indisponible).
 - ⚠️ **Antivirus/EDR** : l'injection de DLL dans `explorer.exe` peut être
   signalée (comportement de type injecteur générique).
-- ⚠️ **Recompilation** : `SoundIconHiderGui.exe` et `SoundIconHiderAgent.exe`
+- ⚠️ **Recompilation** : `TraySlimGui.exe` et `TraySlimAgent.exe`
   en cours d'exécution verrouillent leur fichier (LNK1104), et
-  `SoundIconHiderPayload.dll` chargée dans explorer ne peut pas être écrasée
+  `TraySlimPayload.dll` chargée dans explorer ne peut pas être écrasée
   (nouveau fichier écrit en `.new`). Fermer l'interface, arrêter l'agent et
   faire `off` + redémarrer explorer avant de recompiler.
 - ⚠️ **Largeur (480 DIP)** : fenêtre élargie pour loger les pictogrammes des
@@ -41,6 +41,54 @@ Toutes les dates sont au format AAAA-MM-JJ.
   sous 48 DIP), active uniquement quand le masquage est activé (`on`), non
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
+
+## 2026-12-22 — Version 1.4.0 : renommage TraySlim et releases GitHub
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Migration du nom** : tous les binaires, dossiers, clés de registre et
+  chemins passent de SoundIconHider à TraySlim. Les réglages existants sous
+  `HKCU\Software\SoundIconHider` sont migrés automatiquement au premier
+  lancement vers `HKCU\Software\TraySlim` (ancienne clé, ancienne valeur Run,
+  ancien raccourci et ancien dossier de journaux traités) ; une installation
+  précédente dans `%LOCALAPPDATA%\Programs\SoundIconHider` n'est pas supprimée
+  automatiquement (désinstaller avec l'ancienne version ou supprimer le
+  dossier).
+- ⚠️ **Binaires non signés** : l'archive de release contient les exécutables
+  non signés ; Windows SmartScreen peut afficher un avertissement.
+- ⚠️ **Workflow de release** : la publication se déclenche sur les tags `v*`
+  avec `permissions: contents: write` ; la première release (`v1.4.0`) sert de
+  test réel. Les releases sont créées par GitHub Actions, sans signature ni
+  SBOM.
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur.
+
+### Nouveautés
+
+- **Renommage complet en TraySlim** : `TraySlim.exe`, `TraySlimAgent.exe`,
+  `TraySlimGui.exe`, `TraySlimPayload.dll`, sources `TraySlim*.cpp/.rc/.ico`,
+  namespace C++ `trayslim`, macros `TRAYSLIM_VERSION_*`, registre
+  `Software\TraySlim`, dossier de journaux `%LOCALAPPDATA%\TraySlim`,
+  raccourci `TraySlim.lnk`, classe de fenêtre `TraySlim*`, mutex
+  `Local\TraySlimAgent`, documentation et liens GitHub.
+- **Migration automatique** : au premier lancement, copie des valeurs de
+  `HKCU\Software\SoundIconHider` vers `HKCU\Software\TraySlim`, suppression de
+  l'ancienne clé et de l'ancienne valeur Run, déplacement du dossier de
+  journaux et suppression de l'ancien raccourci du menu Démarrer.
+- **Releases GitHub** : le workflow `.github\workflows\build.yml` publie
+  automatiquement `TraySlim-vX.Y.Z.zip` (exécutables, DLL payload, licence,
+  README FR/EN et CHANGELOG) sur chaque tag `v*` ; release `v1.4.0` créée.
+- **Versions synchronisées** : `1.4.0` dans `Version.h`, les ressources
+  Windows des trois `.exe`, le CLI (`version`/`status`), la GUI, les README et
+  le smoke test.
+
+### Tests
+
+- Build OK ; smoke test 49 vérifications OK (version 1.4.0), classifieur 32
+  cas, `test_log_io` OK ; migration du registre et des journaux vérifiée au
+  premier lancement de `TraySlim.exe` ; exécutables renommés lancés depuis le
+  nouveau dossier `TraySlim`.
+- CI GitHub Actions (build + tests) et job de release déclenchés par le tag
+  `v1.4.0` ; archive de release vérifiée.
 
 ## 2026-12-22 — Version 1.3.1 : réglage barre des tâches déplacé sous les icônes avec explication
 
@@ -238,7 +286,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
   libellé ; boutons élargis en conséquence.
 - **Aide à l'installation** : bouton « ? » à côté d'Installer avec infobulle
   expliquant ce que fait l'installation (copie dans
-  `%LOCALAPPDATA%\Programs\SoundIconHider`, raccourci Menu Démarrer, démarrage
+  `%LOCALAPPDATA%\Programs\TraySlim`, raccourci Menu Démarrer, démarrage
   avec Windows, sans droits administrateur) et la désinstallation ; texte
   bilingue mis à jour à chaud.
 
@@ -284,7 +332,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
   version 2610.23000.0 ; une mise à jour Windows la change et le hook refuse
   alors de s'installer proprement (journal + `HookUnsupported`, aucun crash).
 - ⚠️ **Limite — désinstallation** : si l'interface ou l'agent est lancé depuis
-  `%LOCALAPPDATA%\Programs\SoundIconHider`, ses fichiers sont verrouillés ;
+  `%LOCALAPPDATA%\Programs\TraySlim`, ses fichiers sont verrouillés ;
   `uninstall` retire quand même `Enabled`, la clé Run et les fichiers non
   utilisés, puis signale qu'il faut fermer l'application et supprimer le
   dossier. Les réglages et journaux sont conservés volontairement.
@@ -312,8 +360,8 @@ Toutes les dates sont au format AAAA-MM-JJ.
   par icône, réapplication à chaud sur changement de `HideIcons`.
 - **Installer / Désinstaller** : bouton dans le pied de fenêtre et commandes
   `install`/`uninstall` ; copie des 4 binaires dans
-  `%LOCALAPPDATA%\Programs\SoundIconHider`, raccourci
-  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SoundIconHider.lnk` vers
+  `%LOCALAPPDATA%\Programs\TraySlim`, raccourci
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\TraySlim.lnk` vers
   l'interface, clé Run pointant vers l'agent installé, sans élévation ;
   désinstallation réversible (Enabled=0, clé Run et raccourci retirés,
   fichiers supprimés, journaux conservés).
@@ -360,18 +408,18 @@ Toutes les dates sont au format AAAA-MM-JJ.
 
 - ⚠️ **Corrigé — aucune version identifiable** : les exécutables et
   l'interface n'affichaient aucune version. → `src\common\Version.h`
-  (`SIH_VERSION_*`, `1.0.0`) partagé par le C++, les ressources Windows,
+  (`TRAYSLIM_VERSION_*`, `1.0.0`) partagé par le C++, les ressources Windows,
   le CLI et la GUI ; ressource `VS_VERSION_INFO` (FileVersion/ProductVersion
   1.0.0) intégrée aux trois `.exe`.
 - ⚠️ **Corrigé — parité GUI/CLI** : commande CLI `version` (alias
   `--version`, `-v`) et ligne `Version` dans `status` ; version affichée dans
-  le titre de la fenêtre (`SoundIconHider 1.0.0 — icône Volume` / `— Volume
+  le titre de la fenêtre (`TraySlim 1.0.0 — icône Volume` / `— Volume
   icon`) et dans l'en-tête de la carte Journaux (`v1.0.0`) quand les journaux
   sont actifs.
 
 ### Tests
 
-- `SoundIconHider.exe version` / `--version` → `SoundIconHider 1.0.0` ;
+- `TraySlim.exe version` / `--version` → `TraySlim 1.0.0` ;
   `status` affiche `Version : 1.0.0` ; smoke test étendu (27 vérifications).
 - Build OK, `test_log_classifier.exe` 32 cas OK, `test_log_io.exe` OK ; CI
   GitHub Actions verte ; ressource de version vérifiée via les propriétés des
@@ -393,8 +441,8 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Corrigé — relecture complète du 1 Mio de queue** : `ReadLog` remonte
   désormais par blocs de 64 Kio depuis la fin et s'arrête dès qu'il y a assez
   de lignes (> 251), ne lisant que le nécessaire (plafond 1 Mio conservé).
-- ⚠️ **Corrigé — code dupliqué** : clé de registre `Software\SoundIconHider`
-  définie une seule fois dans `Lang.h` (`using sih::kRegSubKey`) ; lancement du
+- ⚠️ **Corrigé — code dupliqué** : clé de registre `Software\TraySlim`
+  définie une seule fois dans `Lang.h` (`using trayslim::kRegSubKey`) ; lancement du
   CLI GUI factorisé dans `LaunchCli` (`RunCli`/`RunCliWait`).
 - ⚠️ **Corrigé — `check_volume_icon.ps1` limité à FR/EN** : libellés par
   défaut étendus (DE/ES/IT/PT/PL/RU/JA/KO, échappés Unicode pour PowerShell
@@ -598,7 +646,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
   total) ; workflow GitHub Actions `.github\workflows\build.yml` (build +
   smoke test).
 - ⚠️ **Corrigé — helpers autostart dupliqués** : la GUI appelle désormais
-  `SoundIconHider.exe autostart on|off` via `RunCliWait` au lieu de réécrire
+  `TraySlim.exe autostart on|off` via `RunCliWait` au lieu de réécrire
   la clé Run elle-même.
 - ⚠️ **Corrigé — fonction morte** : `FindChildPanel` supprimée du payload.
 - ⚠️ **Corrigé — `tools\make_icon.py` s'exécutait à l'import** : génération
@@ -620,12 +668,12 @@ Toutes les dates sont au format AAAA-MM-JJ.
 
 ### ⚠️ Erreurs et problèmes
 
-- ⚠️ **Corrigé — bloc distant libéré trop tôt** (`SoundIconHider.cpp`) : en cas
+- ⚠️ **Corrigé — bloc distant libéré trop tôt** (`TraySlim.cpp`) : en cas
   de timeout (5 s) du thread distant d'injection, `VirtualFreeEx` libérait le
   chemin pendant que `LoadLibraryW` pouvait encore le lire (crash explorer).
   → Libération uniquement si le thread est terminé ; sinon allocation laissée
   en place (fuite bornée).
-- ⚠️ **Corrigé — hook déclaré avant validation** (`SoundIconHiderPayload.cpp`) :
+- ⚠️ **Corrigé — hook déclaré avant validation** (`TraySlimPayload.cpp`) :
   `HookPid`/`HookEarly` étaient écrits et `g_hookDone` posé avant les contrôles
   de version/prologue et `MH_CreateHook`/`MH_EnableHook` ; en cas d'échec,
   `status` affichait « hooké oui (précoce) » et l'agent attendait 15 s.
@@ -669,7 +717,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
   `AutomationId=SystemTrayIcon`) ; le nom accessible « Volume » reste sensible
   à la langue (FR/EN).
 - ⚠️ **Corrigé — includes morts** : `<vector>` et `<algorithm>` retirés de
-  `SoundIconHider.cpp`.
+  `TraySlim.cpp`.
 - ⚠️ **Limite résiduelle** : l'installation MinHook elle-même reste effectuée
   sous loader lock (nécessaire pour un hook précoce).
 
@@ -726,16 +774,16 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Limite** : l'interface graphique réactive `Log=1` à son ouverture ;
   un `log off` effectué avant doit être refait après ouverture de l'interface
   si l'on veut garder les journaux désactivés.
-- ⚠️ **Limite** : `autostart on` exige que `SoundIconHiderAgent.exe` soit
+- ⚠️ **Limite** : `autostart on` exige que `TraySlimAgent.exe` soit
   présent à côté du CLI.
 
 ### Ajouts
 
-- `SoundIconHider.exe autostart on|off` : pilote uniquement
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SoundIconHider`.
-- `SoundIconHider.exe log on|off` : écrit `Log` (pris en compte à chaud par
+- `TraySlim.exe autostart on|off` : pilote uniquement
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\TraySlim`.
+- `TraySlim.exe log on|off` : écrit `Log` (pris en compte à chaud par
   l'agent et le payload).
-- `SoundIconHider.exe theme auto|light|dark` : écrit `GuiTheme` (0/1/2),
+- `TraySlim.exe theme auto|light|dark` : écrit `GuiTheme` (0/1/2),
   pris en compte à chaud par l'interface ouverte.
 - `status` affiche désormais : démarrage auto, journaux, thème.
 - L'interface répercute à chaud `autostart` changé en CLI (resynchronisation
@@ -907,7 +955,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 ### Ajouts
 
 - Mémorisation de la position et de la taille de la fenêtre
-  (`HKCU\Software\SoundIconHider\GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`).
+  (`HKCU\Software\TraySlim\GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`).
 - Support des deux écrans (principal 2560×1600 à 125 %, secondaire 1920×1080
   à 100 %) : redimensionnement automatique 550×975 ↔ 440×780, taille logique
   conservée (600×800 en 100 % → 750×1000 en 125 %).
@@ -927,7 +975,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 ### ⚠️ Erreurs et problèmes
 
 - ⚠️ **Corrigé — `build.cmd` : `/DAGENT` perdu** sur la ligne de compilation
-  de `SoundIconHiderAgent.exe` : l'agent était compilé comme le CLI (sous-
+  de `TraySlimAgent.exe` : l'agent était compilé comme le CLI (sous-
   système console au lieu de fenêtre). → Option restaurée.
 - ⚠️ **Corrigé — `Log` non pris en compte à chaud** par le payload : il fallait
   redémarrer explorer. → `g_logEnabled` passé en `std::atomic<bool>` et relu
@@ -935,18 +983,18 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **Corrigé — journaux illisibles dans l'interface** : `agent.log` est en
   UTF-8 avec BOM, `payload.log` en UTF-16LE sans BOM. → Décodage adapté
   (détection BOM/motif UTF-16, repli UTF-8), conversion des fins de ligne.
-- ⚠️ **Corrigé — `SoundIconHider.exe on`/`off` écrasaient la clé Run** :
+- ⚠️ **Corrigé — `TraySlim.exe on`/`off` écrasaient la clé Run** :
   l'interface rétablit le choix de l'utilisateur après chaque opération.
 - ⚠️ **Corrigé — manifeste `.manifest` parasite** : manifeste Common Controls
   embarqué via `/MANIFEST:EMBED`.
 
 ### Ajouts
 
-- `SoundIconHiderGui.exe` : activer/désactiver, état détaillé, « Démarrer avec
-  Windows », journaux ; réutilise `SoundIconHider.exe on --log` / `off`.
+- `TraySlimGui.exe` : activer/désactiver, état détaillé, « Démarrer avec
+  Windows », journaux ; réutilise `TraySlim.exe on --log` / `off`.
 - Refonte GDI+ : cartes arrondies, interrupteurs dessinés, grille d'état,
   journaux séparés, coins arrondis Windows 11, icône de l'application.
-- Icône multi-tailles (`src\SoundIconHider.ico`) intégrée aux trois exécutables.
+- Icône multi-tailles (`src\TraySlim.ico`) intégrée aux trois exécutables.
 
 ### Tests
 
@@ -968,11 +1016,11 @@ Toutes les dates sont au format AAAA-MM-JJ.
 
 ### Ajouts
 
-- `SoundIconHider.exe` : `on [--log]`, `off`, `status` (HKCU uniquement, sans
+- `TraySlim.exe` : `on [--log]`, `off`, `status` (HKCU uniquement, sans
   élévation).
-- `SoundIconHiderAgent.exe` : agent résident, réinjection dans tout nouvel
+- `TraySlimAgent.exe` : agent résident, réinjection dans tout nouvel
   explorer, démarrage automatique via `HKCU\...\Run`.
-- `SoundIconHiderPayload.dll` : hook MinHook 1.3.3 sur
+- `TraySlimPayload.dll` : hook MinHook 1.3.3 sur
   `winrt::SystemTray::implementation::IconView::IconView(void)`, masquage du
   `TextIconContent` Volume et recalcul du panneau `ControlCenterButton`
   (adapté du mod Windhawk « taskbar-tray-system-icon-tweaks », GPL-3.0).
