@@ -114,7 +114,7 @@ GUI/CLI :
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements (même panneau dans l'interface) |
 | Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
-| Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim 1.4.0` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
+| Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim 1.4.1` ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
 | État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
 
 - `on` écrit `HKCU\Software\TraySlim\Enabled=1`, installe la valeur
@@ -368,7 +368,7 @@ Limites connues :
 build.cmd                              compilation (ressource icône incluse)
 .github\workflows\build.yml            CI GitHub Actions (build + tests + release sur tag v*)
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
-src\common\Version.h                  version partagée (1.4.0)
+src\common\Version.h                  version partagée (1.4.1)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\TraySlimPayload.cpp      DLL injectée (hook + masquage XAML)

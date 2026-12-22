@@ -42,6 +42,36 @@ Toutes les dates sont au format AAAA-MM-JJ.
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
 
+## 2026-12-22 — Version 1.4.1 : nouvelle icône TraySlim
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Cache d'icônes Windows** : Explorer peut conserver l'ancienne icône
+  en cache après la mise à jour ; redémarrer explorer ou vider le cache
+  d'icônes si nécessaire.
+- ⚠️ **Icône à 16 px** : les trois boutons et le point orange sont agrandis
+  (facteur 1,12) pour rester lisibles ; au-delà de 24 px, même géométrie que
+  le grand format.
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur.
+
+### Nouveautés
+
+- **Nouvelle icône TraySlim** dans `tools\make_icon.py` : carré arrondi
+  dégradé bleu → violet, barre des tâches blanche, trois boutons
+  d'applications qui se réduisent de gauche à droite et point orange dans le
+  bouton compact ; déclinée en 16, 20, 24, 32, 40, 48, 64, 128 et 256 px.
+- `assets\appicon.png` et `src\TraySlim.ico` régénérés ; icône intégrée aux
+  trois `.exe` (`TraySlim.exe`, `TraySlimAgent.exe`, `TraySlimGui.exe`).
+- Versions synchronisées **1.4.1** et release GitHub `v1.4.1`.
+
+### Tests
+
+- `python tools\make_icon.py` OK ; ICO vérifié (9 tailles de 16 à 256 px) ;
+  aperçu des petites tailles contrôlé.
+- Build OK ; smoke test 49 vérifications (version 1.4.1), classifieur 32 cas,
+  `test_log_io` OK ; propriétés de version des 3 `.exe` à 1.4.1 ; CI et
+  release `v1.4.1` vérifiées.
+
 ## 2026-12-22 — Version 1.4.0 : renommage TraySlim et releases GitHub
 
 ### ⚠️ Erreurs et problèmes

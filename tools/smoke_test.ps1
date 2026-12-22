@@ -108,11 +108,11 @@ try {
   $r = Invoke-Cli @('lang', 'rose')
   Check ($r.Code -eq 2) 'lang invalide -> code 2'
   $r = Invoke-Cli @('version')
-  Check ($r.Code -eq 0 -and $r.Out -match 'TraySlim 1\.4\.0') 'version'
+  Check ($r.Code -eq 0 -and $r.Out -match 'TraySlim 1\.4\.1') 'version'
   $r = Invoke-Cli @('--version')
-  Check ($r.Code -eq 0 -and $r.Out -match '1\.4\.0') '--version'
+  Check ($r.Code -eq 0 -and $r.Out -match '1\.4\.1') '--version'
   $r = Invoke-Cli @('status')
-  Check ($r.Out -match 'Version\s*:\s*1\.4\.0') 'status affiche la version'
+  Check ($r.Out -match 'Version\s*:\s*1\.4\.1') 'status affiche la version'
   $r = Invoke-Cli @('log', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'Log') -eq 0) 'log off -> Log=0'
   $r = Invoke-Cli @('status')

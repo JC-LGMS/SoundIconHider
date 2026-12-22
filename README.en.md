@@ -110,7 +110,7 @@ feature must keep this GUI/CLI parity:
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\TraySlim`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `TraySlim 1.4.0`; version is also shown centred at the bottom of the window and in `status` |
+| Version | `version` (or `--version`, `-v`) | Prints `TraySlim 1.4.1`; version is also shown centred at the bottom of the window and in `status` |
 | Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
 
 - `on` writes `HKCU\Software\TraySlim\Enabled=1`, installs the
@@ -352,7 +352,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests + release on v* tag)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.4.0)
+src\common\Version.h                  shared version (1.4.1)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\TraySlimPayload.cpp      injected DLL (hook + XAML masking)
