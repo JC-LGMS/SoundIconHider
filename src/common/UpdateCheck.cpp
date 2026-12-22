@@ -115,12 +115,13 @@ bool CheckForUpdate(const wchar_t* appName, const wchar_t* repo,
         WinHttpReceiveResponse(request, nullptr)) {
         DWORD status = 0;
         DWORD statusSize = sizeof(status);
-        if (WinHttpQueryHeaders(
+        const bool statusOk =
+            WinHttpQueryHeaders(
                 request,
                 WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                 WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-                WINHTTP_NO_HEADER_INDEX) &&
-            status == 200) {
+                WINHTTP_NO_HEADER_INDEX) != FALSE;
+        if (statusOk && status == 200) {
             std::string body;
             DWORD available = 0;
             while (WinHttpQueryDataAvailable(request, &available) &&
@@ -142,8 +143,10 @@ bool CheckForUpdate(const wchar_t* appName, const wchar_t* repo,
             } else {
                 error = L"invalid response";
             }
-        } else {
+        } else if (statusOk) {
             error = L"HTTP " + std::to_wstring(status);
+        } else {
+            error = L"network error";
         }
     } else {
         error = L"network error";

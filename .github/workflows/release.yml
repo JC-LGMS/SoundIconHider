@@ -6,6 +6,8 @@ on:
     paths:
       - 'src/**'
       - 'build.cmd'
+      - 'tools/**'
+      - '.github/workflows/**'
   pull_request:
   workflow_dispatch:
 
@@ -38,6 +40,7 @@ jobs:
           build\test_log_classifier.exe
           build\test_log_io.exe
           build\test_update_check.exe
+          build\test_agent_policy.exe
 
       - name: CLI smoke test
         shell: pwsh
@@ -57,7 +60,21 @@ jobs:
       - name: Compute next version
         id: version
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          if ($env:EVENT_NAME -eq 'push' -and $env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
+            $changed = & git diff --name-only $env:BEFORE $env:GITHUB_SHA
+            if ($LASTEXITCODE -eq 0) {
+              $releaseRelevant = @($changed | Where-Object { $_ -match '^src/' -or $_ -eq 'build.cmd' })
+              if ($releaseRelevant.Count -eq 0) {
+                Write-Host "No src/ or build.cmd change - skipping release."
+                "skip=true" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+            }
+          }
           $existing = git tag --points-at $env:GITHUB_SHA --list 'v*'
           if ($existing) {
             Write-Host "Commit already tagged: $existing - skipping release."
@@ -102,6 +119,7 @@ jobs:
           build\test_log_classifier.exe
           build\test_log_io.exe
           build\test_update_check.exe
+          build\test_agent_policy.exe
 
       - name: CLI smoke test
         shell: pwsh

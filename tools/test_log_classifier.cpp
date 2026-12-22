@@ -8,8 +8,10 @@
 namespace {
 
 int g_failures = 0;
+int g_cases = 0;
 
 void Expect(const wchar_t* line, trayslim::LogSeverity expected, const char* name) {
+    ++g_cases;
     const trayslim::LogSeverity got = trayslim::ClassifyLogLine(line);
     if (got != expected) {
         std::printf("FAIL %s\n", name);
@@ -39,6 +41,10 @@ int wmain() {
            "fr introuvable");
     Expect(L"12:00:00.000 abandon apres 2 redemarrages : icone non masquee",
            Error, "fr abandon");
+    Expect(L"12:00:00.000 Hook du payload non pris en charge pid=1 : abandon sans redemarrage",
+           Error, "fr hook non pris en charge");
+    Expect(L"12:00:00.000 Payload hook not supported pid=1: giving up without restart",
+           Error, "en hook not supported");
     Expect(L"12:00:00.000 restart explorer pid=1 (lateHook=0 noHook=1 timeout=0)",
            Error, "fr/EN restart noHook");
     Expect(L"12:00:00.000 restart explorer pid=1 (lateHook=0 noHook=0 timeout=1)",
@@ -90,7 +96,7 @@ int wmain() {
     Expect(L"12:00:00.000 tray pid=1 (last=0) AppliedPid=1", Normal, "tray");
 
     if (g_failures == 0) {
-        std::printf("OK log classifier (%d cas)\n", 32);
+        std::printf("OK log classifier (%d cas)\n", g_cases);
         return 0;
     }
     std::printf("%d test(s) en echec\n", g_failures);

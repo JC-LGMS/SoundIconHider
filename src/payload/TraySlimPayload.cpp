@@ -40,7 +40,7 @@
 #include <winrt/Windows.UI.Xaml.h>
 
 #include "MinHook.h"
-#include "../common/Lang.h"
+#include "../common/Common.h"
 
 #undef GetCurrentTime
 
@@ -81,10 +81,6 @@ constexpr BYTE kUpdateVisualStatesSignature[] = {
 };
 
 enum class TrayIconKind { Unknown, Volume, Network, Battery };
-constexpr DWORD kIconVolume = 1;
-constexpr DWORD kIconNetwork = 2;
-constexpr DWORD kIconBattery = 4;
-constexpr DWORD kIconsDefault = kIconVolume;
 // Largeur (DIP) des boutons d'applications en mode compact (icônes seules) :
 // identique aux boutons épinglés (SmallTaskbarButtonExtent).
 constexpr DWORD kTaskbarCompactWidth = 32;
@@ -96,9 +92,12 @@ constexpr double kTaskbarAdaptiveMaxWidth = 180.0;
 constexpr double kTaskbarLabelMinWidth = 48.0;
 
 using trayslim::kRegSubKey;
+using trayslim::kIconVolume;
+using trayslim::kIconNetwork;
+using trayslim::kIconBattery;
+using trayslim::kIconsDefault;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
 constexpr wchar_t kTaskbarModule[] = L"Taskbar.View.dll";
-constexpr ULONGLONG kMaxLogFileBytes = 2ULL << 20;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return trayslim::Tr(trayslim::ResolveLang(), fr, en);
@@ -126,17 +125,7 @@ void Log(const wchar_t* fmt, ...) {
     std::wstring dir = std::wstring(path) + L"\\TraySlim";
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring file = dir + L"\\payload.log";
-    WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &attr)) {
-        const ULONGLONG fileSize =
-            (static_cast<ULONGLONG>(attr.nFileSizeHigh) << 32) |
-            attr.nFileSizeLow;
-        if (fileSize > kMaxLogFileBytes) {
-            std::wstring oldFile = file + L".old";
-            MoveFileExW(file.c_str(), oldFile.c_str(),
-                        MOVEFILE_REPLACE_EXISTING);
-        }
-    }
+    trayslim::RotateLogIfTooBig(file);
 
     SYSTEMTIME st;
     GetLocalTime(&st);
@@ -209,6 +198,8 @@ std::mutex g_pendingMutex;
 bool g_pendingHookStatus = false;
 DWORD g_pendingHookPid = 0;
 DWORD g_pendingHookEarly = 0;
+bool g_pendingUnsupported = false;
+DWORD g_pendingUnsupportedPid = 0;
 std::vector<std::wstring> g_pendingLogs;
 
 void QueueLog(const wchar_t* fmt, ...) {
@@ -230,10 +221,18 @@ void QueueHookStatus(DWORD pid, bool early) {
     g_pendingHookEarly = early ? 1 : 0;
 }
 
+void QueueHookUnsupported(DWORD pid) {
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    g_pendingUnsupported = true;
+    g_pendingUnsupportedPid = pid;
+}
+
 void FlushPendingHook() {
     bool hasStatus = false;
     DWORD pid = 0;
     DWORD early = 0;
+    bool hasUnsupported = false;
+    DWORD unsupportedPid = 0;
     std::vector<std::wstring> logs;
     {
         std::lock_guard<std::mutex> lock(g_pendingMutex);
@@ -243,11 +242,19 @@ void FlushPendingHook() {
             early = g_pendingHookEarly;
             g_pendingHookStatus = false;
         }
+        if (g_pendingUnsupported) {
+            hasUnsupported = true;
+            unsupportedPid = g_pendingUnsupportedPid;
+            g_pendingUnsupported = false;
+        }
         logs.swap(g_pendingLogs);
     }
     if (hasStatus) {
         WriteRegDword(L"HookPid", pid);
         WriteRegDword(L"HookEarly", early);
+    }
+    if (hasUnsupported) {
+        WriteRegDword(L"HookUnsupported", unsupportedPid);
     }
     for (const auto& line : logs) {
         Log(L"%s", line.c_str());
@@ -984,6 +991,7 @@ void HookSystemTray(HMODULE module, bool early) {
     BYTE* target = FindIconViewCtor(module, matches);
     if (!target) {
         g_hookUnsupported.store(true);
+        QueueHookUnsupported(GetCurrentProcessId());
         QueueLog(T(L"Signature IconView introuvable ou ambiguë dans SystemTray.dll (%d occurrence(s), timestamp %08X, taille %X)",
                    L"IconView signature not found or ambiguous in SystemTray.dll (%d match(es), timestamp %08X, size %X)"),
                  matches, timeDateStamp, sizeOfImage);
@@ -993,6 +1001,7 @@ void HookSystemTray(HMODULE module, bool early) {
     MH_STATUS status = MH_CreateHook(target, reinterpret_cast<LPVOID>(&IconViewCtorHook),
                                      reinterpret_cast<LPVOID*>(&g_iconViewCtorOriginal));
     if (status != MH_OK) {
+        QueueHookUnsupported(GetCurrentProcessId());
         QueueLog(T(L"MH_CreateHook a échoué: %d",
                    L"MH_CreateHook failed: %d"),
                  static_cast<int>(status));
@@ -1001,6 +1010,7 @@ void HookSystemTray(HMODULE module, bool early) {
     status = MH_EnableHook(target);
     if (status != MH_OK) {
         MH_RemoveHook(target);
+        QueueHookUnsupported(GetCurrentProcessId());
         QueueLog(T(L"MH_EnableHook a échoué: %d",
                    L"MH_EnableHook failed: %d"),
                  static_cast<int>(status));
@@ -1055,6 +1065,7 @@ FrameworkElement ElementFromImplementation(void* pThis) {
 struct TaskbarButtonEntry {
     winrt::weak_ref<FrameworkElement> button;
     winrt::weak_ref<FrameworkElement> label;
+    bool overridden = false;
     bool originalWidthKnown = false;
     double originalWidth = std::numeric_limits<double>::quiet_NaN();
     bool originalLabelVisibilityKnown = false;
@@ -1073,17 +1084,11 @@ void EnsureTaskbarEntryLabel(TaskbarButtonEntry& entry,
             return;
         }
         entry.label = {};
-        entry.originalLabelVisibilityKnown = false;
-    }
-    if (entry.originalLabelVisibilityKnown) {
-        return;
     }
     try {
         if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
             if (auto label = FindChildByName(iconPanel, L"LabelControl")) {
                 entry.label = winrt::make_weak(label);
-                entry.originalLabelVisibility = label.Visibility();
-                entry.originalLabelVisibilityKnown = true;
             }
         }
     } catch (...) {
@@ -1117,8 +1122,6 @@ TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
     TaskbarButtonEntry entry;
     entry.button = winrt::make_weak(button);
     try {
-        entry.originalWidth = button.Width();
-        entry.originalWidthKnown = true;
         EnsureTaskbarEntryLabel(entry, button);
         if (auto dispatcher = button.Dispatcher()) {
             std::lock_guard<std::mutex> lock(g_taskbarDispatcherMutex);
@@ -1132,38 +1135,60 @@ TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
     return &g_taskbarButtons.back();
 }
 
-void ApplyTaskbarEntry(TaskbarButtonEntry& entry, DWORD target) {
+// Mémorise l'état Windows courant juste avant notre première modification :
+// un bouton épinglé peut devenir « en cours avec libellé » et changer de
+// largeur/visibilité entre-temps.
+void SaveTaskbarOriginal(TaskbarButtonEntry& entry, FrameworkElement button) {
+    if (entry.overridden) {
+        return;
+    }
+    entry.overridden = true;
+    try {
+        entry.originalWidth = button.Width();
+        entry.originalWidthKnown = true;
+    } catch (...) {
+    }
+    if (auto label = entry.label.get()) {
+        try {
+            entry.originalLabelVisibility = label.Visibility();
+            entry.originalLabelVisibilityKnown = true;
+        } catch (...) {
+        }
+    }
+}
+
+void RestoreTaskbarEntry(TaskbarButtonEntry& entry) {
     auto button = entry.button.get();
-    if (!button) {
+    if (!button || !entry.overridden) {
         return;
     }
     EnsureTaskbarEntryLabel(entry, button);
     FrameworkElement label = entry.label.get();
-    if (target > 0) {
-        if (label && label.Visibility() != Visibility::Collapsed) {
-            label.Visibility(Visibility::Collapsed);
-        }
-        const double width = static_cast<double>(target);
-        if (button.Width() != width) {
-            button.Width(width);
-        }
-        return;
-    }
-    // Retour à la largeur Windows d'origine.
-    if (entry.originalWidthKnown) {
-        const double original = entry.originalWidth;
-        if (std::isnan(original)) {
-            if (!std::isnan(button.Width())) {
-                button.Width(std::numeric_limits<double>::quiet_NaN());
+    try {
+        if (entry.originalWidthKnown) {
+            const double original = entry.originalWidth;
+            if (std::isnan(original)) {
+                if (!std::isnan(button.Width())) {
+                    button.Width(std::numeric_limits<double>::quiet_NaN());
+                }
+            } else if (button.Width() != original) {
+                button.Width(original);
             }
-        } else if (button.Width() != original) {
-            button.Width(original);
+        } else {
+            button.ClearValue(FrameworkElement::WidthProperty());
         }
+    } catch (...) {
     }
     if (label && entry.originalLabelVisibilityKnown &&
         label.Visibility() != entry.originalLabelVisibility) {
-        label.Visibility(entry.originalLabelVisibility);
+        try {
+            label.Visibility(entry.originalLabelVisibility);
+        } catch (...) {
+        }
     }
+    entry.overridden = false;
+    entry.originalWidthKnown = false;
+    entry.originalLabelVisibilityKnown = false;
 }
 
 bool IsRepeaterTaskbarButton(FrameworkElement button,
@@ -1183,19 +1208,25 @@ bool IsRepeaterTaskbarButton(FrameworkElement button,
 }
 
 bool IsRunningLabeledEntry(TaskbarButtonEntry& entry) {
-    if (!entry.originalLabelVisibilityKnown) {
-        if (auto button = entry.button.get()) {
-            EnsureTaskbarEntryLabel(entry, button);
+    if (entry.overridden && entry.originalLabelVisibilityKnown) {
+        return entry.originalLabelVisibility == Visibility::Visible;
+    }
+    if (auto button = entry.button.get()) {
+        EnsureTaskbarEntryLabel(entry, button);
+        if (auto label = entry.label.get()) {
+            try {
+                return label.Visibility() == Visibility::Visible;
+            } catch (...) {
+            }
         }
     }
-    return entry.originalLabelVisibilityKnown &&
-           entry.originalLabelVisibility == Visibility::Visible;
+    return false;
 }
 
 void RestoreAllTaskbarEntries() {
     for (auto& entry : g_taskbarButtons) {
         try {
-            ApplyTaskbarEntry(entry, 0);
+            RestoreTaskbarEntry(entry);
         } catch (...) {
         }
     }
@@ -1358,19 +1389,25 @@ void ApplyAdaptiveTaskbarLayout() {
             }
             if (!IsRunningLabeledEntry(entry)) {
                 try {
-                    ApplyTaskbarEntry(entry, 0);
+                    RestoreTaskbarEntry(entry);
                 } catch (...) {
                 }
                 continue;
             }
             try {
                 if (auto label = entry.label.get()) {
+                    SaveTaskbarOriginal(entry, button);
                     const Visibility wanted =
-                        showLabel ? entry.originalLabelVisibility
-                                  : Visibility::Collapsed;
+                        showLabel
+                            ? (entry.originalLabelVisibilityKnown
+                                   ? entry.originalLabelVisibility
+                                   : label.Visibility())
+                            : Visibility::Collapsed;
                     if (label.Visibility() != wanted) {
                         label.Visibility(wanted);
                     }
+                } else {
+                    SaveTaskbarOriginal(entry, button);
                 }
                 if (button.Width() != width) {
                     button.Width(width);
@@ -1563,7 +1600,6 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
 // Initialisation (thread dédié, pas dans le loader lock)
 // ---------------------------------------------------------------------------
 DWORD WINAPI InitThread(LPVOID) {
-    trayslim::MigrateLegacySettings();
     g_logEnabled.store(ReadRegDword(L"Log", 0) != 0);
     g_enabled.store(ReadRegDword(L"Enabled", 0) != 0);
     g_hideIcons.store(ReadRegDword(L"HideIcons", kIconsDefault) & 7);
@@ -1577,6 +1613,7 @@ DWORD WINAPI InitThread(LPVOID) {
     // HookEarly=0 et redémarre explorer).
     WriteRegDword(L"HookPid", 0);
     WriteRegDword(L"HookEarly", 0);
+    WriteRegDword(L"HookUnsupported", 0);
 
     MH_STATUS status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {

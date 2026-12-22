@@ -11,7 +11,7 @@
 #include <gdiplus.h>
 #include <richedit.h>
 
-#include "../common/Lang.h"
+#include "../common/Common.h"
 #include "../common/UpdateCheck.h"
 #include "../common/Version.h"
 #include "LogClassifier.h"
@@ -38,10 +38,21 @@ using trayslim::LogWindowUpdate;
 using trayslim::ReadLog;
 
 using trayslim::kRegSubKey;
-constexpr wchar_t kRunKey[] =
-    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"TraySlim";
-constexpr wchar_t kMutexName[] = L"Local\\TraySlimAgent";
+using trayslim::kRunKey;
+using trayslim::kRunValue;
+using trayslim::kMutexName;
+using trayslim::kIconVolume;
+using trayslim::kIconNetwork;
+using trayslim::kIconBattery;
+using trayslim::ReadDword;
+using trayslim::WriteDword;
+using trayslim::ModuleDir;
+using trayslim::ModulePath;
+using trayslim::InstallDir;
+using trayslim::LogDir;
+using trayslim::FindTrayPid;
+using trayslim::ClearLogFiles;
+using trayslim::FormatIconList;
 constexpr wchar_t kWindowClass[] = L"TraySlimGuiWindow";
 constexpr UINT_PTR kTimerId = 1;
 constexpr int kIdToggle = 101;
@@ -63,9 +74,6 @@ constexpr int kIdLogClear = 116;
 constexpr int kIdNotify = 117;
 constexpr int kIdInstallHelp = 118;
 constexpr int kIdCompact = 119;
-constexpr DWORD kIconVolume = 1;
-constexpr DWORD kIconNetwork = 2;
-constexpr DWORD kIconBattery = 4;
 constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/TraySlim";
 constexpr wchar_t kAboutClass[] = L"TraySlimAbout";
 constexpr size_t kMaxLogLines = 250;
@@ -221,26 +229,6 @@ std::wstring WindowTitle() {
            T(L" — icônes système", L" — system icons");
 }
 
-std::wstring IconNames(DWORD bits) {
-    std::wstring text;
-    auto add = [&text](const wchar_t* name) {
-        if (!text.empty()) {
-            text += L", ";
-        }
-        text += name;
-    };
-    if (bits & kIconVolume) {
-        add(T(L"Volume", L"Volume"));
-    }
-    if (bits & kIconNetwork) {
-        add(T(L"Réseau", L"Network"));
-    }
-    if (bits & kIconBattery) {
-        add(T(L"Batterie", L"Battery"));
-    }
-    return text.empty() ? std::wstring(T(L"Aucune icône", L"No icons")) : text;
-}
-
 struct LayoutRects {
     RECT main{};
     RECT startup{};
@@ -306,29 +294,6 @@ bool MonitorWorkArea(HMONITOR monitor, RECT& work) {
     return false;
 }
 
-std::wstring ModuleDir() {
-    wchar_t path[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) {
-        return L"";
-    }
-    std::wstring s(path, n);
-    size_t slash = s.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? L"" : s.substr(0, slash + 1);
-}
-
-std::wstring ModulePath(const wchar_t* name) {
-    return ModuleDir() + name;
-}
-
-std::wstring InstallDir() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
-        return L"";
-    }
-    return std::wstring(base) + L"\\Programs\\TraySlim";
-}
-
 bool IsInstalled() {
     const std::wstring dir = InstallDir();
     return !dir.empty() &&
@@ -336,20 +301,11 @@ bool IsInstalled() {
                INVALID_FILE_ATTRIBUTES;
 }
 
-DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
-    DWORD value = defaultValue;
-    DWORD size = sizeof(value);
-    DWORD type = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegSubKey, name, RRF_RT_REG_DWORD,
-                     &type, &value, &size) != ERROR_SUCCESS) {
-        return defaultValue;
-    }
-    return value;
-}
-
-bool WriteDword(const wchar_t* name, DWORD value) {
-    return RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD,
-                           &value, sizeof(value)) == ERROR_SUCCESS;
+bool RunningFromInstallDir() {
+    const std::wstring install = InstallDir();
+    const std::wstring dir = ModuleDir();
+    return !install.empty() && !dir.empty() &&
+           _wcsicmp(dir.c_str(), (install + L"\\").c_str()) == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -568,16 +524,6 @@ void ApplyDarkTitleBar(HWND hwnd) {
     SetDwmAttribute(hwnd, 20, &dark, sizeof(dark));
 }
 
-DWORD FindTrayPid() {
-    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!tray) {
-        return 0;
-    }
-    DWORD pid = 0;
-    GetWindowThreadProcessId(tray, &pid);
-    return pid;
-}
-
 bool AgentRunning() {
     HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, kMutexName);
     if (mutex) {
@@ -692,44 +638,6 @@ void InitInstallTooltip() {
 
 // Journaux : agent.log en UTF-8 (avec BOM), payload.log en UTF-16LE brut
 // (lecture de queue et fenêtre glissante dans LogIo.h).
-std::wstring LogDir() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
-        return L"";
-    }
-    return std::wstring(base) + L"\\TraySlim";
-}
-
-bool ClearLogs() {
-    const std::wstring dir = LogDir();
-    if (dir.empty()) {
-        return false;
-    }
-    const wchar_t* files[] = {L"agent.log", L"payload.log", L"agent.log.old",
-                              L"payload.log.old"};
-    bool failed = false;
-    for (const wchar_t* name : files) {
-        const std::wstring path = dir + L"\\" + name;
-        bool deleted = false;
-        for (int attempt = 0; attempt < 10; ++attempt) {
-            if (DeleteFileW(path.c_str())) {
-                deleted = true;
-                break;
-            }
-            const DWORD err = GetLastError();
-            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
-                deleted = true;
-                break;
-            }
-            Sleep(30);
-        }
-        if (!deleted) {
-            failed = true;
-        }
-    }
-    return !failed;
-}
-
 void OpenLogInExplorer(const wchar_t* fileName) {
     const std::wstring dir = LogDir();
     if (dir.empty()) {
@@ -1368,6 +1276,8 @@ void PaintWindow(HWND hwnd) {
     if (g.child) {
         subtitle = T(L"Opération en cours…", L"Operation in progress…");
         subtitleColor = g.theme.accent;
+    } else if (status.enabled && status.masked() && g.hideIcons == 0) {
+        subtitle = T(L"Aucune icône sélectionnée.", L"No icons selected.");
     } else if (status.masked() && g.hideIcons != 0) {
         subtitle = T(L"Les icônes sélectionnées sont masquées.",
                      L"The selected icons are hidden.");
@@ -1385,8 +1295,8 @@ void PaintWindow(HWND hwnd) {
     DrawLabel(mem, T(L"Icônes à masquer", L"Icons to hide"), r,
               g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, iconsTop + Px(40), iconsTextRight, iconsTop + Px(62)};
-    DrawLabel(mem, IconNames(g.hideIcons), r, g.fontSmall, g.theme.muted,
-              leftEllipsis);
+    DrawLabel(mem, FormatIconList(g.hideIcons, g.lang, true), r,
+              g.fontSmall, g.theme.muted, leftEllipsis);
 
     // Troisième ligne de la carte Masquage : réduction de la barre des tâches.
     const int compactTop = layout.main.top + 2 * Px(74);
@@ -2636,6 +2546,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 L"Installation failed: check that TraySlim files are present and TraySlim.exe can run."));
                 }
             }
+            if (installed && code == 0 && RunningFromInstallDir()) {
+                Refresh();
+                MessageBoxW(
+                    hwnd,
+                    T(L"Désinstallation terminée. TraySlim va se fermer pour supprimer les fichiers restants.",
+                      L"Uninstall complete. TraySlim will close to remove the remaining files."),
+                    L"TraySlim", MB_OK | MB_ICONINFORMATION);
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             Refresh();
             InvalidateAllButtons();
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -2647,7 +2567,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                       L"Clear TraySlim diagnostic logs?\nThe agent.log, payload.log files and their .old archives will be deleted."),
                     L"TraySlim",
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-                if (!ClearLogs()) {
+                if (!ClearLogFiles(LogDir())) {
                     ShowError(T(L"Impossible de supprimer certains journaux (fichiers utilisés). Fermez l'agent et l'interface puis réessayez.",
                                 L"Unable to delete some logs (files in use). Stop the agent and interface then try again."));
                 }
@@ -2745,7 +2665,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
-    trayslim::MigrateLegacySettings();
     // Conscience DPI par moniteur (v2) : l'interface s'adapte à chaque écran.
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
         SetProcessDPIAware();

@@ -17,6 +17,7 @@ if not defined VCINSTALLDIR (
 
 rem Derniere norme C++ stable supportee par le compilateur detecte.
 set "CXXSTD=/std:c++20"
+set /a VCTOOLS_NUM=0
 for /f "tokens=1,2 delims=." %%a in ("%VCToolsVersion%") do set /a VCTOOLS_NUM=%%a*100+%%b
 if %VCTOOLS_NUM% GEQ 1452 (set "CXXSTD=/std:c++23") else if %VCTOOLS_NUM% GEQ 1443 set "CXXSTD=/std:c++23preview"
 
@@ -96,6 +97,11 @@ cl /nologo /O2 %CXXSTD% /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
   tools\test_update_check.cpp src\common\UpdateCheck.cpp ^
   /Fo:build\ /Fe:build\test_update_check.exe ^
   /link winhttp.lib
+if errorlevel 1 exit /b 1
+
+cl /nologo /O2 %CXXSTD% /EHsc /MT /utf-8 /DUNICODE /D_UNICODE ^
+  tools\test_agent_policy.cpp ^
+  /Fo:build\test_agent_policy.obj /Fe:build\test_agent_policy.exe
 if errorlevel 1 exit /b 1
 
 echo Build OK

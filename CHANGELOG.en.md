@@ -14,12 +14,37 @@ All dates are in YYYY-MM-DD format.
 - ❌ **Untested**: changing scaling live through Windows Settings (the same `WM_DPICHANGED` is already validated by moving between the two monitors).
 - ⚠️ **Early hook under loader lock**: the MinHook installation in the `SystemTray.dll` load notification remains under loader lock (necessary to precede icon creation); registry/log writes are deferred outside that lock.
 - ⚠️ **"Start with Windows" disabled**: the icon remains hidden for the current session, but no longer automatically at the next logon until the agent is restarted.
-- ⚠️ **Version dependency**: the hook targets `SystemTray.dll` 2610.23000.0 and `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) and detects functions by signature; with another version, the affected hook refuses to install (hiding or compact mode unavailable).
+- ⚠️ **Version dependency**: the hook targets `SystemTray.dll` 2610.23000.0 and `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) and detects functions by signature; with another version, the affected hook refuses to install (hiding or compact mode unavailable); for masking, the agent then gives up without restarting explorer (`HookUnsupported`).
 - ⚠️ **Antivirus/EDR**: DLL injection into `explorer.exe` may be flagged (generic injector-like behavior).
 - ⚠️ **Rebuilding**: running `TraySlimGui.exe` and `TraySlimAgent.exe` lock their file (LNK1104), and `TraySlimPayload.dll` loaded in explorer cannot be overwritten (new file written as `.new`). Close the UI, stop the agent and run `off` + restart explorer before rebuilding.
 - ⚠️ **Width (480 DIP)**: window widened to fit the icon pictograms; long log lines wrap.
 - ⚠️ **Help tooltip**: the "?" next to Install uses the standard Windows tooltip control (light background even with the application's dark theme) and appears on hover; the button's accessible text is defined for screen readers.
 - ⚠️ **Adaptive taskbar**: fixed bounds 32–180 DIP (label hidden below 48 DIP), active only when hiding is enabled (`on`), not tested on a vertical or secondary taskbar (multi-monitor); the Windows "..." menu is still used when all buttons are at 32 DIP.
+
+## 2026-12-22 — Version 1.4.3: audit fixes (migration removed, agent, taskbar, uninstall)
+
+### ⚠️ Errors and issues
+
+- ⚠️ **Migration removed**: automatic copy from `HKCU\Software\SoundIconHider` (registry, Run value, logs folder, shortcut) is no longer performed; it had already been done on the only affected machine.
+- ⚠️ **About panel**: keyboard navigation still missing (not addressed in this version).
+- ⚠️ **Untested**: full Windows restart, another user account, vertical/secondary taskbars (unchanged).
+- ⚠️ **Taskbar**: the fix for pinned buttons becoming running is verified by build and payload log, not by a real pinned → running visual switch.
+
+### Fixes
+
+- **Agent**: a quick `off` then `on` no longer counts as a failure; the new agent waits for the mutex to be released and the old one asks the already hooked payload to republish its state (`Kick`). A stale `AppliedPid` is no longer trusted without checking that the DLL is loaded (`IsPayloadLoaded`).
+- **Unsupported hook**: the payload writes `HookUnsupported=pid` (missing/ambiguous signature or MinHook failure); the agent gives up with a single notification, without restarting explorer.
+- **Taskbar**: original width and visibility are saved just before the first modification; only buttons modified by TraySlim are restored and others are left untouched.
+- **Uninstall**: remaining files still in use are removed by a detached windowless loop as soon as TraySlim closes; the installed UI closes itself after confirmation so removal can proceed.
+- **UI**: “No icons selected.” subtitle when `HideIcons=0` instead of “Waiting for the agent…”.
+- **CI**: push to `main` touching `tools/**` or `.github/workflows/**` → build and tests without release; patch release only when `src/**` or `build.cmd` changes; `build\test_agent_policy.exe` added to tests.
+- **Misc**: `update-check` reports “network error” instead of “HTTP 0” when the status header query fails; `build.cmd` handles a missing `VCToolsVersion`; shared constants, paths and helpers in `src\common\Common.h`, agent decisions in `src\injector\AgentPolicy.h`, unified log clearing (same retries in GUI/CLI), `LogClassifier` recognises “non pris en charge”.
+
+### Tests
+
+- `build.cmd` OK; `test_log_classifier` (33 cases), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cases), CLI smoke test (49 checks) OK.
+- Deferred removal tested in an isolated folder (locked file then released: folder deleted), registry values restored.
+- “No icons selected.” subtitle checked by screenshot; quick `off` then `on`: same explorer pid, single agent, masking active, no failure notification; new payload loaded in explorer (hooks `MinScalableWidth`, `UpdateVisualStates`, `IconView` installed), Volume hidden (`check_volume_icon.ps1`: VOLUME ABSENT).
 
 ## 2026-12-22 — Version 1.4.2: opt-in update check, tag-based versioning and shared CI
 

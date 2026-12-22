@@ -17,8 +17,9 @@ XAML de la barre des tâches.
 Les versions publiées sont disponibles dans les
 [releases GitHub](https://github.com/JC-LGMS/TraySlim/releases) (archive
 `TraySlim-vX.Y.Z.zip` avec les exécutables, la DLL payload, la licence et la
-documentation). Un push sur `main` touchant `src/` ou `build.cmd` déclenche le
-workflow GitHub Actions qui compile, teste et publie automatiquement la release
+documentation). Un push sur `main` touchant `src/`, `build.cmd`, `tools/` ou
+`.github/workflows/` déclenche le workflow GitHub Actions qui compile et teste ;
+s'il touche `src/` ou `build.cmd`, il publie en plus automatiquement la release
 patch suivante taguée `vX.Y.Z`.
 
 ## Fonctionnalités
@@ -28,9 +29,9 @@ patch suivante taguée `vX.Y.Z`.
   touchées, même si Windows les masque déjà.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
-- CLI (`on`, `off`, `status`, `icons`, `notify`, `log`, `about`,
-  `update-check`, `install`/`uninstall`, `version`), agent résident et
-  démarrage automatique à l'ouverture de session.
+- CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `notify`, `log`,
+  `theme`, `lang`, `about`, `update-check`, `install`/`uninstall`, `version`),
+  agent résident et démarrage automatique à l'ouverture de session.
 - Interface graphique réorganisée en cartes : **Masquage** (activation +
   choix Volume / Réseau / Batterie avec pictogrammes sur les boutons + réglage
   « Barre des tâches » avec explication), **Démarrage et alertes** (démarrage
@@ -103,7 +104,7 @@ cd bin
 .\TraySlim.exe about           # informations, licence, dépôt, remerciements
 .\TraySlim.exe update-check    # vérifie si une nouvelle version est publiée (opt-in, réseau)
 .\TraySlim.exe install         # copie dans %LOCALAPPDATA%\Programs\TraySlim + clé Run
-.\TraySlim.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés
+.\TraySlim.exe uninstall       # désactive, retire la clé Run et supprime les fichiers installés (différé si utilisés)
 .\TraySlim.exe version         # version (alias : --version, -v)
 ```
 
@@ -124,7 +125,7 @@ GUI/CLI :
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements, bouton « Vérifier les mises à jour » et lien cliquable vers la release le cas échéant (même panneau dans l'interface) |
 | Mises à jour | `update-check` | Interroge la dernière release GitHub (WinHTTP, opt-in, aucun appel/téléchargement automatique) ; code 0 si à jour ou version plus récente trouvée, 1 en cas d'erreur réseau/HTTP |
-| Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (journaux conservés) |
+| Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (ceux encore utilisés sont supprimés à la fermeture de TraySlim ; journaux conservés) |
 | Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim X.Y.Z` (version injectée au build depuis le tag Git) ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
 | État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
 
@@ -154,10 +155,10 @@ GUI/CLI :
   vers l'interface installée et fait pointer la clé Run vers l'agent installé,
   sans lancer ni fermer l'application en cours ; `uninstall` désactive le
   masquage, retire le démarrage auto et le raccourci. Si un fichier installé
-  est en cours d'utilisation (par exemple l'interface lancée depuis le dossier
-  installé), la commande signale une désinstallation incomplète et demande de
-  fermer l'application puis de supprimer le dossier. Les réglages du registre
-  et les journaux sont conservés.
+  est en cours d'utilisation (interface ou agent encore ouverts), une boucle
+  détachée planifie sa suppression dès la fermeture de TraySlim ; l'interface
+  installée se ferme d'elle-même après confirmation pour permettre la
+  suppression. Les réglages du registre et les journaux sont conservés.
 - L'interface graphique n'active pas les journaux à l'ouverture : elle
   conserve le réglage `Log` existant (utiliser `log on|off` pour le changer),
   et appelle `TraySlim.exe on --log` / `off` (une activation via
@@ -177,15 +178,9 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
 - `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`, `Notify`,
-  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `AppliedPid`, `Kick`,
+  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
-
-Migration : au premier lancement de TraySlim, les valeurs de
-`HKCU\Software\SoundIconHider` sont copiées vers `HKCU\Software\TraySlim`,
-puis l'ancienne clé et l'ancienne valeur Run sont supprimées ; le dossier de
-journaux et le raccourci du menu Démarrer de l'ancien nom sont migrés ou
-supprimés.
 
 Les journaux sont limités à ~2 Mio (rotation de l'ancien fichier en `.old`) et
 l'interface n'en lit que la fin (dernières 250 lignes). Dans l'interface, les
@@ -223,12 +218,17 @@ que `log clear --yes`).
    d'échec (si `Notify=1`) et demande de relancer explorer manuellement pour ne
    pas fermer les fenêtres en cours. C'est le cas typique au démarrage de
    session : les icônes sont masquées ~4–5 s après l'ouverture de session, avec
-   un bref redémarrage d'explorer.
+   un bref redémarrage d'explorer. Si la signature de `SystemTray.dll` est
+   absente ou ambiguë, ou si `MH_CreateHook` échoue, le payload écrit
+   `HookUnsupported=pid` : l'agent abandonne avec une seule notification, sans
+   redémarrer explorer.
 4. L'agent réinjecte automatiquement dans tout nouvel explorer (redémarrage
    manuel de la barre des tâches, etc.) et vérifie via `AppliedPid` que le
    réglage est réellement pris en charge ; après deux redémarrages sans effet
    ou un redémarrage refusé (explorer trop ancien), il abandonne et émet la
    notification d'échec (bulle système `Shell_NotifyIcon`, sans élévation).
+   Après un `off` suivi d'un `on` rapide, il redemande au payload déjà chargé
+   de republier son état (`Kick`) au lieu de conclure à un échec.
 
 Le masquage ne touche que les icônes système sélectionnées de la zone de
 notification. Le curseur de volume du panneau Centre de contrôle (flyout Quick
@@ -246,8 +246,10 @@ d'applications en cours portant un libellé, calcule l'espace disponible entre
 le bouton Démarrer et l'extension droite (zone de notification) et répartit
 cet espace entre eux : largeur bornée `[32, 180]` DIP, `LabelControl` masqué
 sous 48 DIP. La largeur et la visibilité d'origine sont mémorisées par bouton
-puis restaurées à la désactivation de l'option ou à `off` (captures
-avant/après vérifiées, y compris avec 36 boutons d'applications).
+juste avant la première modification de TraySlim puis restaurées à la
+désactivation de l'option ou à `off` ; un bouton que TraySlim n'a pas modifié
+n'est pas touché (un bouton épinglé qui devient « en cours » garde ainsi sa
+taille Windows actuelle).
 
 ## Compilation
 
@@ -288,8 +290,9 @@ Version : les tags Git `vX.Y.Z` sont l'unique source de vérité. `tools\version
 génère `build\Version.generated.h` (`APP_VERSION` en CI ; sinon dernier tag
 avec suffixe `-dev`/`-dirty` si HEAD n'est pas exactement sur un tag). Aucun
 fichier de version n'est commité. CI (`.github/workflows/release.yml`) : push
-sur `main` touchant `src/**` ou `build.cmd` (et lancement manuel) → build,
-tests unitaires, smoke test, tag patch suivant `vX.Y.Z` et release (binaires,
+sur `main` touchant `src/**`, `build.cmd`, `tools/**` ou `.github/workflows/**`
+(et lancement manuel) → build, tests unitaires et smoke test ; si le push
+touche `src/**` ou `build.cmd`, tag patch suivant `vX.Y.Z` et release (binaires,
 payload, README et CHANGELOG FR/EN, `LICENSE`, `SHA256SUMS.txt`, zip portable)
 une fois la version du binaire vérifiée égale au tag ; les pull requests
 exécutent build et tests sans release. Actions épinglées SHA et Dependabot mis
@@ -309,7 +312,9 @@ exécutent build et tests sans release. Actions épinglées SHA et Dependabot mi
 Si `SystemTray.dll` ne contient pas exactement une occurrence de la signature
 (mise à jour Windows, autre build), le hook **refuse de s'installer** (aucun
 crash), journalise le nombre d'occurrences, le `TimeDateStamp` et la taille du
-module, et les icônes ne sont pas masquées. Pour mettre à jour :
+module, écrit `HookUnsupported=pid` et les icônes ne sont pas masquées ; l'agent
+abandonne alors avec une notification, sans redémarrer explorer. Pour mettre à
+jour :
 
 1. Récupérer les symboles publics de `SystemTray.dll` depuis le serveur de
    symboles Microsoft (le PDB contient le symbole privé
@@ -346,8 +351,10 @@ Limites connues :
   compte Windows.
 - L'injection de DLL dans `explorer.exe` peut être signalée par un
   antivirus/EDR (comportement de type injecteur générique).
-- Après une mise à jour Windows non prise en charge, l'agent peut redémarrer
-  explorer jusqu'à deux fois avant d'abandonner (aucune boucle infinie).
+- Une signature de hook absente ou ambiguë n'entraîne aucun redémarrage
+  d'explorer (`HookUnsupported=pid`, notification unique) ; seuls les échecs
+  d'injection ou de hook tardif peuvent encore redémarrer explorer jusqu'à deux
+  fois s'il vient d'être lancé (aucune boucle infinie).
 - Le hook précoce est installé dans la notification de chargement de
   `SystemTray.dll` (sous loader lock) : les écritures registre/journal sont
   différées hors de ce verrou, mais l'installation MinHook elle-même garde un
@@ -383,9 +390,10 @@ Limites connues :
 - Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
   sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
   `TaskbarCompact` et la clé Run ; ne touche ni à `Enabled` ni aux journaux) ;
-  auto-tests du classement des journaux, de la lecture de queue et de
-  `update-check` : `build\test_log_classifier.exe`, `build\test_log_io.exe` et
-  `build\test_update_check.exe` ; exécutés aussi par GitHub Actions
+  auto-tests du classement des journaux, de la lecture de queue, de
+  `update-check` et des décisions de l'agent : `build\test_log_classifier.exe`
+  (33 cas), `build\test_log_io.exe`, `build\test_update_check.exe` et
+  `build\test_agent_policy.exe` (19 cas) ; exécutés aussi par GitHub Actions
   (`.github\workflows\release.yml`).
 
 ## Fichiers
@@ -393,15 +401,17 @@ Limites connues :
 ```
 build.cmd                              compilation (ressource icône incluse)
 tools\version.ps1                      génère build\Version.generated.h depuis les tags Git / APP_VERSION
-.github\workflows\release.yml          CI GitHub Actions (build/tests sur PR ; release patch automatique sur main)
+.github\workflows\release.yml          CI GitHub Actions (build/tests sur PR et push ; release patch sur main si src/build.cmd)
 .github\dependabot.yml                 mises à jour hebdomadaires des GitHub Actions
 src\common\Lang.h                     langue partagée (Lang, Auto/FR/EN)
+src\common\Common.h                   constantes, chemins et utilitaires partagés
 src\common\Version.h                  macros de version depuis Version.generated.h
 src\common\UpdateCheck.cpp/.h         vérification opt-in des mises à jour (WinHTTP)
 src\gui\LogClassifier.h               classement FR/EN des lignes de journal
 src\gui\LogIo.h                       lecture de queue des journaux + fenêtre glissante
 src\payload\TraySlimPayload.cpp      DLL injectée (hook + masquage XAML)
 src\injector\TraySlim.cpp             CLI + agent (même source, /DAGENT)
+src\injector\AgentPolicy.h            décisions de l'agent (testables hors ligne)
 src\gui\TraySlimGui.cpp               interface graphique GDI+ (thème, accent, langue, journaux)
 src\TraySlim.rc                       ressource icône des .exe
 src\TraySlim.ico                      icône multi-tailles (16 à 256 px)
@@ -412,6 +422,7 @@ tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur
 tools\test_log_classifier.cpp          auto-test du classement des journaux
 tools\test_log_io.cpp                  auto-test lecture de queue / fenêtre glissante
 tools\test_update_check.cpp            test hors ligne d'update-check (comparaison + extraction du tag)
+tools\test_agent_policy.cpp            auto-test des décisions de l'agent
 third_party\minhook\                   MinHook 1.3.3 (BSD 2-Clause)
 LICENSE                                GPL-3.0
 AGENTS.md                              consignes du projet (français uniquement)

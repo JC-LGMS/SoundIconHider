@@ -35,9 +35,10 @@
 #include <cwchar>
 #include <string>
 
-#include "../common/Lang.h"
+#include "../common/Common.h"
 #include "../common/UpdateCheck.h"
 #include "../common/Version.h"
+#include "AgentPolicy.h"
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -51,11 +52,25 @@
 namespace {
 
 using trayslim::kRegSubKey;
-constexpr wchar_t kRunKey[] =
-    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"TraySlim";
-constexpr wchar_t kMutexName[] = L"Local\\TraySlimAgent";
-constexpr ULONGLONG kMaxLogFileBytes = 2ULL << 20;
+using trayslim::kRunKey;
+using trayslim::kRunValue;
+using trayslim::kMutexName;
+using trayslim::kIconVolume;
+using trayslim::kIconNetwork;
+using trayslim::kIconBattery;
+using trayslim::kIconsDefault;
+using trayslim::ReadDword;
+using trayslim::WriteDword;
+using trayslim::ModuleDir;
+using trayslim::PayloadPath;
+using trayslim::AgentPath;
+using trayslim::LogDir;
+using trayslim::InstallDir;
+using trayslim::StartMenuShortcutPath;
+using trayslim::FindTrayPid;
+using trayslim::RotateLogIfTooBig;
+using trayslim::ClearLogFiles;
+using trayslim::FormatIconList;
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return trayslim::Tr(trayslim::ResolveLang(), fr, en);
@@ -64,50 +79,6 @@ const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
 // ---------------------------------------------------------------------------
 // Utilitaires
 // ---------------------------------------------------------------------------
-std::wstring ModuleDir() {
-    wchar_t path[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) {
-        return L"";
-    }
-    std::wstring s(path, n);
-    size_t slash = s.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? L"" : s.substr(0, slash + 1);
-}
-
-std::wstring PayloadPath() {
-    return ModuleDir() + L"TraySlimPayload.dll";
-}
-
-std::wstring AgentPath() {
-    return ModuleDir() + L"TraySlimAgent.exe";
-}
-
-std::wstring LogDir() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
-        return L"";
-    }
-    return std::wstring(base) + L"\\TraySlim";
-}
-
-std::wstring InstallDir() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) {
-        return L"";
-    }
-    return std::wstring(base) + L"\\Programs\\TraySlim";
-}
-
-std::wstring StartMenuShortcutPath() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"APPDATA", base, MAX_PATH)) {
-        return L"";
-    }
-    return std::wstring(base) +
-           L"\\Microsoft\\Windows\\Start Menu\\Programs\\TraySlim.lnk";
-}
-
 bool CreateStartMenuShortcut(const std::wstring& target,
                              const std::wstring& workDir) {
     const std::wstring lnk = StartMenuShortcutPath();
@@ -138,62 +109,12 @@ bool CreateStartMenuShortcut(const std::wstring& target,
     return ok;
 }
 
-DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
-    DWORD value = defaultValue;
-    DWORD size = sizeof(value);
-    DWORD type = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegSubKey, name, RRF_RT_REG_DWORD,
-                     &type, &value, &size) != ERROR_SUCCESS) {
-        return defaultValue;
-    }
-    return value;
-}
-
-bool WriteDword(const wchar_t* name, DWORD value) {
-    return RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD,
-                           &value, sizeof(value)) == ERROR_SUCCESS;
-}
-
-constexpr DWORD kIconVolume = 1;
-constexpr DWORD kIconNetwork = 2;
-constexpr DWORD kIconBattery = 4;
-constexpr DWORD kIconsDefault = kIconVolume;
-
 DWORD CurrentHideIcons() {
     return ReadDword(L"HideIcons", kIconsDefault) & 7;
 }
 
 std::wstring IconsText(DWORD bits) {
-    if (bits == 0) {
-        return T(L"aucune", L"none");
-    }
-    std::wstring text;
-    auto add = [&text](const wchar_t* name) {
-        if (!text.empty()) {
-            text += L", ";
-        }
-        text += name;
-    };
-    if (bits & kIconVolume) {
-        add(T(L"volume", L"volume"));
-    }
-    if (bits & kIconNetwork) {
-        add(T(L"réseau", L"network"));
-    }
-    if (bits & kIconBattery) {
-        add(T(L"batterie", L"battery"));
-    }
-    return text;
-}
-
-DWORD FindTrayPid() {
-    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!tray) {
-        return 0;
-    }
-    DWORD pid = 0;
-    GetWindowThreadProcessId(tray, &pid);
-    return pid;
+    return FormatIconList(bits, trayslim::ResolveLang(), false);
 }
 
 bool IsPayloadLoaded(DWORD pid) {
@@ -277,17 +198,7 @@ void AgentLog(const wchar_t* fmt, ...) {
     std::wstring dir = std::wstring(base) + L"\\TraySlim";
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring file = dir + L"\\agent.log";
-    WIN32_FILE_ATTRIBUTE_DATA attr{};
-    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &attr)) {
-        const ULONGLONG fileSize =
-            (static_cast<ULONGLONG>(attr.nFileSizeHigh) << 32) |
-            attr.nFileSizeLow;
-        if (fileSize > kMaxLogFileBytes) {
-            std::wstring oldFile = file + L".old";
-            MoveFileExW(file.c_str(), oldFile.c_str(),
-                        MOVEFILE_REPLACE_EXISTING);
-        }
-    }
+    RotateLogIfTooBig(file);
 
     SYSTEMTIME st;
     GetLocalTime(&st);
@@ -489,13 +400,22 @@ void ShowFailureNotification(const wchar_t* text) {
 // injecter avant la création des icônes).
 // ---------------------------------------------------------------------------
 int AgentMain() {
-    trayslim::MigrateLegacySettings();
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
-    if (!mutex) {
-        return 1;
-    }
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    // Si un ancien agent est en train de s'arrêter (off puis on rapide), lui
+    // laisser le temps de libérer le mutex avant de renoncer.
+    HANDLE mutex = nullptr;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+        if (!mutex) {
+            return 1;
+        }
+        if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            break;
+        }
         CloseHandle(mutex);
+        mutex = nullptr;
+        Sleep(100);
+    }
+    if (!mutex) {
         return 0;
     }
 
@@ -504,6 +424,7 @@ int AgentMain() {
     DWORD lastPid = 0;
     ULONGLONG injectTime = 0;
     ULONGLONG lastInjectAttempt = 0;
+    ULONGLONG kickTime = 0;
     int injectAttempts = 0;
     int restarts = 0;
     ULONGLONG lastRestart = 0;
@@ -528,20 +449,28 @@ int AgentMain() {
                      pid, lastPid, ReadDword(L"AppliedPid"));
             lastPid = pid;
             injectTime = NowMs();
+            kickTime = 0;
+            injectAttempts = 0;
             gaveUp = false;
-            // Payload déjà actif et icône déjà masquée (ex. on relancé alors
-            // que le payload tourne encore dans explorer) : on lui demande
-            // juste de republier son état, sans toucher aux valeurs partagées.
-            if (ReadDword(L"AppliedPid") != pid) {
-                if (IsPayloadLoaded(pid)) {
+            const bool loaded = IsPayloadLoaded(pid);
+            const bool claimed = ReadDword(L"AppliedPid") == pid;
+            if (!loaded || !claimed) {
+                if (loaded) {
+                    // Payload déjà actif et icône déjà masquée (ex. on relancé
+                    // alors que le payload tourne encore dans explorer) : on
+                    // lui demande juste de republier son état.
                     AgentLog(T(L"payload deja charge pid=%lu, kick",
                                L"payload already loaded pid=%lu, kick"),
                              pid);
                     WriteDword(L"Kick", GetTickCount());
+                    kickTime = NowMs();
                 } else {
+                    // AppliedPid peut être périmé (pid réutilisé) : seul le
+                    // chargement réel de la DLL fait foi.
                     WriteDword(L"AppliedPid", 0);
                     WriteDword(L"HookPid", 0);
                     WriteDword(L"HookEarly", 0);
+                    WriteDword(L"HookUnsupported", 0);
                     bool injected = InjectDll(pid, dll);
                     AgentLog(L"injection pid=%lu -> %s (step=%lu err=%lu)",
                              pid,
@@ -558,41 +487,79 @@ int AgentMain() {
         if (ReadDword(L"AppliedPid") == pid) {
             restarts = 0;
             gaveUp = false;
+            kickTime = 0;
             Sleep(500);
             continue;
         }
 
-        ULONGLONG elapsed = NowMs() - injectTime;
-        DWORD hookPid = ReadDword(L"HookPid");
-        DWORD hookEarly = ReadDword(L"HookEarly");
+        const ULONGLONG now = NowMs();
+        const ULONGLONG elapsed = now - injectTime;
+        const DWORD hookPid = ReadDword(L"HookPid");
+        const DWORD hookEarly = ReadDword(L"HookEarly");
 
-        // SystemTray.dll met ~2 s à se charger après le lancement d'explorer :
-        // ne pas conclure trop tôt à un échec d'injection.
-        if (hookPid != pid && injectAttempts < 4 &&
-            NowMs() - lastInjectAttempt > 1500) {
+        trayslim::AgentState state;
+        state.pid = pid;
+        state.appliedPid = 0;
+        state.hookPid = hookPid;
+        state.hookEarly = hookEarly;
+        state.unsupportedPid = ReadDword(L"HookUnsupported");
+        state.elapsedMs = elapsed;
+        state.sinceInjectMs = now - lastInjectAttempt;
+        state.sinceRestartMs = now - lastRestart;
+        state.sinceKickMs = kickTime ? now - kickTime : 0;
+        state.injectAttempts = injectAttempts;
+        state.restarts = restarts;
+        state.gaveUp = gaveUp;
+
+        const trayslim::AgentAction action =
+            trayslim::DecideAgentAction(state);
+        if (action == trayslim::AgentAction::Inject) {
+            // SystemTray.dll met ~2 s à se charger après le lancement
+            // d'explorer : ne pas conclure trop tôt à un échec d'injection.
             InjectDll(pid, dll);
             lastInjectAttempt = NowMs();
             injectAttempts++;
             continue;
         }
-
-        // Hook posé alors que SystemTray.dll était déjà chargé : les icônes
-        // existantes ne passeront pas par le constructeur hooké.
-        bool lateHook = hookPid == pid && hookEarly == 0 && elapsed > 500;
-        bool noHook = hookPid != pid && elapsed > 7000;
-        bool timeout = elapsed > 15000;
-        bool shouldRestart = lateHook || noHook || timeout;
-
-        if (shouldRestart && restarts < 2 && NowMs() - lastRestart > 8000) {
+        if (action == trayslim::AgentAction::Kick) {
+            WriteDword(L"Kick", GetTickCount());
+            kickTime = NowMs();
+            continue;
+        }
+        if (action == trayslim::AgentAction::GiveUpUnsupported) {
+            gaveUp = true;
+            AgentLog(T(L"Hook du payload non pris en charge pid=%lu : abandon sans redemarrage",
+                       L"Payload hook not supported pid=%lu: giving up without restart"),
+                     pid);
+            ShowFailureNotification(
+                T(L"Le masquage des icônes n'est pas compatible avec cette version de Windows : aucune action automatique n'a été tentée.",
+                  L"Masking system icons is not supported by this Windows version: no automatic action was attempted."));
+        } else if (action == trayslim::AgentAction::GiveUpAfterRestarts) {
+            gaveUp = true;
+            AgentLog(T(L"abandon apres 2 redemarrages : icone non masquee (hookPid=%lu hookEarly=%lu)",
+                       L"giving up after 2 restarts: icon not hidden (hookPid=%lu hookEarly=%lu)"),
+                     hookPid, hookEarly);
+            ShowFailureNotification(
+                T(L"Le masquage des icônes a échoué après deux redémarrages de l'explorateur Windows.",
+                  L"Masking system icons failed after two Windows Explorer restarts."));
+        } else if (action == trayslim::AgentAction::RestartCandidate) {
             const ProcessAge age = ProcessAgeOf(pid, 120000);
             if (age == ProcessAge::Recent) {
+                // Hook posé alors que SystemTray.dll était déjà chargé, ou
+                // payload muet après un Kick : les icônes existantes ne
+                // passeront pas par le constructeur hooké.
+                const bool lateHook =
+                    hookPid == pid && hookEarly == 0 && elapsed > 500;
+                const bool noHook = hookPid != pid && elapsed > 7000;
+                const bool timeout = !(lateHook || noHook);
                 restarts++;
                 lastRestart = NowMs();
                 AgentLog(L"restart explorer pid=%lu (lateHook=%d noHook=%d timeout=%d elapsed=%llu hookPid=%lu hookEarly=%lu)",
-                         pid, lateHook ? 1 : 0, noHook ? 1 : 0, timeout ? 1 : 0,
-                         elapsed, hookPid, hookEarly);
+                         pid, lateHook ? 1 : 0, noHook ? 1 : 0,
+                         timeout ? 1 : 0, elapsed, hookPid, hookEarly);
                 RestartShell();
                 lastPid = 0;
+                kickTime = 0;
                 continue;
             }
             if (!gaveUp) {
@@ -608,14 +575,6 @@ int AgentMain() {
                     T(L"Le masquage des icônes a échoué : relancez l'explorateur Windows (ou la session) pour réessayer.",
                       L"Masking system icons failed: restart Windows Explorer (or sign out) to try again."));
             }
-        } else if (shouldRestart && restarts >= 2 && !gaveUp) {
-            gaveUp = true;
-            AgentLog(T(L"abandon apres 2 redemarrages : icone non masquee (hookPid=%lu hookEarly=%lu)",
-                       L"giving up after 2 restarts: icon not hidden (hookPid=%lu hookEarly=%lu)"),
-                     hookPid, hookEarly);
-            ShowFailureNotification(
-                T(L"Le masquage des icônes a échoué après deux redémarrages de l'explorateur Windows.",
-                  L"Masking system icons failed after two Windows Explorer restarts."));
         }
         Sleep(gaveUp ? 1000 : 100);
     }
@@ -1091,18 +1050,7 @@ int CmdLogClear(bool confirmed) {
                   L"Unable to find the logs folder.\n"));
         return 2;
     }
-    const wchar_t* files[] = {L"agent.log", L"payload.log", L"agent.log.old",
-                              L"payload.log.old"};
-    bool failed = false;
-    for (const wchar_t* name : files) {
-        const std::wstring path = dir + L"\\" + name;
-        if (!DeleteFileW(path.c_str())) {
-            const DWORD err = GetLastError();
-            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
-                failed = true;
-            }
-        }
-    }
+    const bool failed = !ClearLogFiles(dir);
     if (failed) {
         wprintf(T(L"Impossible de supprimer certains journaux (fichier utilisé ?).\n",
                   L"Unable to delete some logs (file in use?).\n"));
@@ -1175,6 +1123,34 @@ int CmdInstall() {
     return 0;
 }
 
+// Supprime plus tard les fichiers restés verrouillés (interface ou agent
+// encore ouverts) : boucle détachée sans fenêtre, sans droits administrateur.
+bool ScheduleDeferredRemoval(const std::wstring& dst) {
+    const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
+                              L"TraySlimGui.exe", L"TraySlimPayload.dll"};
+    std::wstring cmd =
+        L"cmd.exe /d /s /c \"for /l %i in (1,1,30) do @(ping -n 2 127.0.0.1 >nul";
+    for (const wchar_t* name : files) {
+        cmd += L" & del /f /q \"";
+        cmd += dst + L"\\" + name;
+        cmd += L"\" 2>nul";
+    }
+    cmd += L" & rmdir \"";
+    cmd += dst;
+    cmd += L"\" 2>nul)\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    const BOOL ok =
+        CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                       CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    if (ok) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return ok == TRUE;
+}
+
 int CmdUninstall() {
     WriteDword(L"Enabled", 0);
     DeleteRunEntry();
@@ -1205,13 +1181,19 @@ int CmdUninstall() {
         DeleteFileW(lnk.c_str());
     }
     if (failed) {
-        wprintf(T(L"Avertissement : démarrage auto retiré, mais certains "
-                  L"fichiers de %s sont utilisés ; fermez TraySlim puis "
-                  L"supprimez ce dossier.\n",
-                  L"Warning: autostart removed, but some files in %s are in "
-                  L"use; close TraySlim then delete this folder.\n"),
+        if (!ScheduleDeferredRemoval(dst)) {
+            wprintf(T(L"Avertissement : démarrage auto retiré, mais certains "
+                      L"fichiers de %s sont utilisés ; fermez TraySlim puis "
+                      L"supprimez ce dossier.\n",
+                      L"Warning: autostart removed, but some files in %s are in "
+                      L"use; close TraySlim then delete this folder.\n"),
+                    dst.c_str());
+            return 1;
+        }
+        wprintf(T(L"OK : désinstallation terminée ; les fichiers encore utilisés de %s seront supprimés à la fermeture de TraySlim.\n",
+                  L"OK: uninstall complete; files still in use in %s will be removed when TraySlim closes.\n"),
                 dst.c_str());
-        return 1;
+        return 0;
     }
     wprintf(T(L"OK : désinstallation terminée (%s supprimé).\n",
               L"OK: uninstall complete (%s removed).\n"),
@@ -1260,7 +1242,6 @@ void PrintUsage() {
 }
 
 int ConMain(int argc, wchar_t** argv) {
-    trayslim::MigrateLegacySettings();
     if (argc < 2) {
         PrintUsage();
         return 2;

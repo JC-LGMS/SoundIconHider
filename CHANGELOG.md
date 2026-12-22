@@ -23,7 +23,7 @@ Toutes les dates sont au format AAAA-MM-JJ.
 - ⚠️ **« Démarrer avec Windows » désactivé** : l'icône reste masquée pour la
   session en cours, mais plus automatiquement au prochain logon tant que
   l'agent n'est pas relancé.
-- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 et `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) et détecte les fonctions par signature ; avec une autre version, le hook concerné refuse de s'installer (masquage ou mode compact indisponible).
+- ⚠️ **Dépendance de version** : le hook cible `SystemTray.dll` 2610.23000.0 et `Taskbar.View.dll` 2610.27000.0 (Windows 11 26H2, build 26300.10253) et détecte les fonctions par signature ; avec une autre version, le hook concerné refuse de s'installer (masquage ou mode compact indisponible) ; pour le masquage, l'agent abandonne alors sans redémarrer explorer (`HookUnsupported`).
 - ⚠️ **Antivirus/EDR** : l'injection de DLL dans `explorer.exe` peut être
   signalée (comportement de type injecteur générique).
 - ⚠️ **Recompilation** : `TraySlimGui.exe` et `TraySlimAgent.exe`
@@ -42,7 +42,32 @@ Toutes les dates sont au format AAAA-MM-JJ.
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
 
-## 2026-12-22 — Version 1.4.2 : vérification opt-in des mises à jour, version par tags et CI commune
+## 2026-12-22 - Version 1.4.3 : corrections d'audit (migration retirée, agent, barre des tâches, désinstallation)
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Migration retirée** : la copie automatique depuis `HKCU\Software\SoundIconHider` (registre, valeur Run, dossier de journaux, raccourci) n'est plus effectuée ; elle avait déjà été faite sur le seul poste concerné.
+- ⚠️ **Panneau À propos** : navigation clavier toujours absente (non traitée dans cette version).
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur, barres des tâches verticales/secondaires (inchangé).
+- ⚠️ **Barre des tâches** : le correctif des boutons épinglés devenus « en cours » est vérifié par compilation et journal du payload, pas par une bascule visuelle épinglé → en cours sur un bouton réel.
+
+### Corrections
+
+- **Agent** : une bascule rapide `off` puis `on` ne conclut plus à un échec ; le nouvel agent attend la libération du mutex et l'ancien redemande au payload déjà hooké de republier son état (`Kick`). Un `AppliedPid` périmé n'est plus cru sans vérifier que la DLL est chargée (`IsPayloadLoaded`).
+- **Hook non pris en charge** : le payload écrit `HookUnsupported=pid` (signature absente/ambiguë ou échec MinHook) ; l'agent abandonne avec une seule notification, sans redémarrer explorer.
+- **Barre des tâches** : largeur et visibilité d'origine mémorisées juste avant la première modification ; seuls les boutons modifiés par TraySlim sont restaurés, les autres ne sont plus touchés.
+- **Désinstallation** : les fichiers encore utilisés sont supprimés par une boucle détachée sans fenêtre dès la fermeture de TraySlim ; l'interface installée se ferme d'elle-même après confirmation pour permettre la suppression.
+- **Interface** : sous-titre « Aucune icône sélectionnée. » quand `HideIcons=0` au lieu d'« En attente de l'agent… ».
+- **CI** : push sur `main` touchant `tools/**` ou `.github/workflows/**` → build et tests sans release ; release patch seulement si `src/**` ou `build.cmd` change ; `build\test_agent_policy.exe` ajouté aux tests.
+- **Divers** : `update-check` renvoie « network error » au lieu de « HTTP 0 » si l'en-tête de statut échoue ; `build.cmd` gère l'absence de `VCToolsVersion` ; constantes, chemins et utilitaires partagés dans `src\common\Common.h`, décisions de l'agent dans `src\injector\AgentPolicy.h`, vidage des journaux unifié (mêmes réessais GUI/CLI), `LogClassifier` reconnaît « non pris en charge ».
+
+### Tests
+
+- `build.cmd` OK ; `test_log_classifier` (33 cas), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cas), smoke test CLI (49 vérifications) OK.
+- Suppression différée testée dans un dossier isolé (fichier verrouillé puis libéré : dossier supprimé), valeurs du registre restaurées.
+- Sous-titre « Aucune icône sélectionnée. » vérifié par capture d'écran ; bascule `off` puis `on` rapide : même pid explorer, un seul agent, masquage actif, aucune notification d'échec ; nouveau payload chargé dans explorer (hooks `MinScalableWidth`, `UpdateVisualStates`, `IconView` installés), Volume masqué (`check_volume_icon.ps1` : VOLUME ABSENT).
+
+## 2026-12-22 - Version 1.4.2 : vérification opt-in des mises à jour, version par tags et CI commune
 
 ### ⚠️ Erreurs et problèmes
 
