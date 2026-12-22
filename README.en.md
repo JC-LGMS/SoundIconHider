@@ -66,7 +66,9 @@ patch release tagged `vX.Y.Z`.
   the release.
 - **Harmonised About panel** with KeyBacklight Sync and WindowShadowTuner (same
   content and buttons, 480 × 470 window, accented **Close** button, update
-  button greyed out while checking).
+  button greyed out while checking), usable with the keyboard: Tab/Shift+Tab
+  between links and buttons, Enter/Space to activate, Esc to close, visible
+  focus ring (initial focus on **Close**).
 
 ## Usage
 

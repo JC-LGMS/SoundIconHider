@@ -69,7 +69,10 @@ patch suivante taguée `vX.Y.Z`.
   la CLI et le panneau À propos affichent un lien cliquable vers la release.
 - **Panneau À propos harmonisé** avec KeyBacklight Sync et WindowShadowTuner
   (même contenu et mêmes boutons, fenêtre 480 × 470, bouton **Fermer**
-  accentué, bouton de vérification grisé pendant la vérification).
+  accentué, bouton de vérification grisé pendant la vérification), utilisable
+  au clavier : Tab/Maj+Tab entre les liens et boutons, Entrée/Espace pour
+  activer, Échap pour fermer, anneau de focus visible (focus initial sur
+  **Fermer**).
 
 ## Utilisation
 

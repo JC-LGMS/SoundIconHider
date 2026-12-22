@@ -42,6 +42,20 @@ Toutes les dates sont au format AAAA-MM-JJ.
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
 
+## 2026-12-23 - Version 1.4.4 : panneau À propos utilisable au clavier
+
+### ⚠️ Erreurs et problèmes
+
+- ✅ **Panneau À propos** : navigation clavier désormais disponible (Tab/Maj+Tab entre le lien du dépôt, le lien de release, « Vérifier les mises à jour » et « Fermer », Entrée/Espace pour activer, Échap pour fermer, anneau de focus visible, focus initial sur **Fermer**) ; l'absence signalée en 1.4.3 est corrigée.
+
+### Corrections
+
+- **Panneau À propos** : le focus clavier ignore le lien de release absent et le bouton de vérification pendant la vérification, et revient sur **Fermer** si le lien de release disparaît.
+
+### Tests
+
+- `build.cmd` OK ; `tests\smoke_test.ps1` OK ; vérification visuelle de l'anneau de focus et de Tab (lien du dépôt, bouton de vérification), Échap, Entrée/Espace sur **Fermer**, Entrée sur « Vérifier les mises à jour » (statut et lien de release affichés, focus déplacé sur **Fermer** pendant la vérification) ; payload actif dans explorer.
+
 ## 2026-12-22 - Version 1.4.3 : corrections d'audit (migration retirée, agent, barre des tâches, désinstallation)
 
 ### ⚠️ Erreurs et problèmes

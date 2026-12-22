@@ -21,6 +21,20 @@ All dates are in YYYY-MM-DD format.
 - ⚠️ **Help tooltip**: the "?" next to Install uses the standard Windows tooltip control (light background even with the application's dark theme) and appears on hover; the button's accessible text is defined for screen readers.
 - ⚠️ **Adaptive taskbar**: fixed bounds 32–180 DIP (label hidden below 48 DIP), active only when hiding is enabled (`on`), not tested on a vertical or secondary taskbar (multi-monitor); the Windows "..." menu is still used when all buttons are at 32 DIP.
 
+## 2026-12-23 — Version 1.4.4: keyboard-usable About panel
+
+### ⚠️ Errors and issues
+
+- ✅ **About panel**: keyboard navigation now available (Tab/Shift+Tab between the repository link, the release link, "Check for updates" and "Close", Enter/Space to activate, Esc to close, visible focus ring, initial focus on **Close**); the gap reported in 1.4.3 is fixed.
+
+### Fixes
+
+- **About panel**: keyboard focus skips the absent release link and the update button while checking, and returns to **Close** if the release link disappears.
+
+### Tests
+
+- `build.cmd` OK; `tests\smoke_test.ps1` OK; visual check of the focus ring and of Tab (repository link, update button), Esc, Enter/Space on **Close**, Enter on "Check for updates" (status and release link shown, focus moved to **Close** while checking); payload active in explorer.
+
 ## 2026-12-22 — Version 1.4.3: audit fixes (migration removed, agent, taskbar, uninstall)
 
 ### ⚠️ Errors and issues
