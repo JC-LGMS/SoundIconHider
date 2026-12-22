@@ -1176,15 +1176,17 @@ LayoutRects ComputeLayout(int width, int height) {
     int y = margin;
 
     const int optionRowH = Px(56);
-    // Carte Masquage : activation + choix des icônes.
+    // Carte Masquage : activation + choix des icônes + réduction de la barre
+    // des tâches.
     const int mainRowH = Px(74);
-    layout.main = {margin, y, margin + cardW, y + 2 * mainRowH};
+    layout.main = {margin, y, margin + cardW,
+                   y + 2 * mainRowH + optionRowH};
     y = layout.main.bottom + gap;
     // Carte Démarrage et alertes : démarrage Windows + notification d'échec.
     layout.startup = {margin, y, margin + cardW, y + 2 * optionRowH};
     y = layout.startup.bottom + gap;
-    // Carte Apparence : thème + langue + boutons de la barre des tâches.
-    layout.appearance = {margin, y, margin + cardW, y + 3 * optionRowH};
+    // Carte Apparence : thème + langue.
+    layout.appearance = {margin, y, margin + cardW, y + 2 * optionRowH};
     y = layout.appearance.bottom + gap;
     layout.status = {margin, y, margin + cardW, y + Px(100)};
     y = layout.status.bottom + gap;
@@ -1221,10 +1223,10 @@ LayoutRects ComputeLayout(int width, int height) {
         layout.startup.top + optionRowH + (optionRowH - buttonH) / 2 +
             buttonH};
     layout.compactButton = {
-        layout.appearance.right - Px(10) - buttonW,
-        layout.appearance.top + 2 * optionRowH + (optionRowH - buttonH) / 2,
-        layout.appearance.right - Px(10),
-        layout.appearance.top + 2 * optionRowH + (optionRowH - buttonH) / 2 +
+        layout.main.right - Px(10) - buttonW,
+        layout.main.top + 2 * mainRowH + (optionRowH - buttonH) / 2,
+        layout.main.right - Px(10),
+        layout.main.top + 2 * mainRowH + (optionRowH - buttonH) / 2 +
             buttonH};
 
     const int segW = Px(56);
@@ -1328,10 +1330,9 @@ void PaintWindow(HWND hwnd) {
         DrawCard(graphics, layout.logs);
     }
     DrawCardSeparator(mem, layout.main, layout.main.top + Px(74));
+    DrawCardSeparator(mem, layout.main, layout.main.top + 2 * Px(74));
     DrawCardSeparator(mem, layout.startup, layout.startup.top + Px(56));
     DrawCardSeparator(mem, layout.appearance, layout.appearance.top + Px(56));
-    DrawCardSeparator(mem, layout.appearance,
-                      layout.appearance.top + 2 * Px(56));
 
     const UINT leftEllipsis =
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
@@ -1368,6 +1369,20 @@ void PaintWindow(HWND hwnd) {
     DrawLabel(mem, IconNames(g.hideIcons), r, g.fontSmall, g.theme.muted,
               leftEllipsis);
 
+    // Troisième ligne de la carte Masquage : réduction de la barre des tâches.
+    const int compactTop = layout.main.top + 2 * Px(74);
+    const int compactTextRight = layout.compactButton.left - Px(8);
+    r = {contentLeft, compactTop + Px(6), compactTextRight,
+         compactTop + Px(29)};
+    DrawLabel(mem, T(L"Barre des tâches", L"Taskbar"), r, g.fontCardTitle,
+              g.theme.text, leftEllipsis);
+    r = {contentLeft, compactTop + Px(28), compactTextRight,
+         compactTop + Px(48)};
+    DrawLabel(mem,
+              T(L"Réduit les applications jusqu'aux icônes si la barre est pleine.",
+                L"Shrinks applications to icons when the taskbar is full."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
+
     // Carte Démarrage et alertes : deux lignes.
     const int optionRowH = Px(56);
     const int startupTop1 = layout.startup.top;
@@ -1395,7 +1410,7 @@ void PaintWindow(HWND hwnd) {
                      L"Alerts if masking fails."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    // Carte Apparence : thème, langue puis barre des tâches.
+    // Carte Apparence : thème puis langue.
     const int appearanceTop1 = layout.appearance.top;
     const int themeTextRight = layout.themeAutoButton.left - Px(8);
     r = {contentLeft, appearanceTop1 + Px(6), themeTextRight,
@@ -1425,22 +1440,6 @@ void PaintWindow(HWND hwnd) {
     r = {contentLeft, appearanceTop2 + Px(28), langTextRight,
          appearanceTop2 + Px(48)};
     DrawLabel(mem, langSubtitle, r, g.fontSmall, g.theme.muted, leftEllipsis);
-
-    const int appearanceTop3 = layout.appearance.top + 2 * optionRowH;
-    const int compactTextRight = layout.compactButton.left - Px(8);
-    r = {contentLeft, appearanceTop3 + Px(6), compactTextRight,
-         appearanceTop3 + Px(29)};
-    DrawLabel(mem, T(L"Barre des tâches", L"Taskbar"), r, g.fontCardTitle,
-              g.theme.text, leftEllipsis);
-    const wchar_t* compactSubtitle =
-        g.taskbarCompactWanted
-            ? T(L"Réduction auto jusqu'aux icônes",
-                L"Auto-shrink down to icons")
-            : T(L"Boutons Windows par défaut", L"Default Windows buttons");
-    r = {contentLeft, appearanceTop3 + Px(28), compactTextRight,
-         appearanceTop3 + Px(48)};
-    DrawLabel(mem, compactSubtitle, r, g.fontSmall, g.theme.muted,
-              leftEllipsis);
 
     // Carte État : grille de 3 colonnes x 2 lignes.
     const int sx = layout.status.left + Px(12);

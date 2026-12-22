@@ -42,6 +42,39 @@ Toutes les dates sont au format AAAA-MM-JJ.
   testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
   « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
 
+## 2026-12-22 — Version 1.3.1 : réglage barre des tâches déplacé sous les icônes avec explication
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — réglage mal placé** : « Barre des tâches » se trouvait dans
+  la carte *Apparence*, loin des icônes système qu'il complète. → déplacé
+  comme troisième ligne de la carte *Masquage*, juste sous « Icônes à
+  masquer », avec un séparateur interne supplémentaire.
+- ⚠️ **Corrigé — explication absente** : le sous-titre n'indiquait que l'état
+  (« Réduction auto jusqu'aux icônes » / « Boutons Windows par défaut »). →
+  explication permanente : « Réduit les applications jusqu'aux icônes si la
+  barre est pleine. » / « Shrinks applications to icons when the taskbar is
+  full. ».
+- ⚠️ **Limite — largeur d'explication** : le sous-titre français mesure
+  ~362 px pour ~384 px disponibles ; avec une police système plus large, il
+  peut être tronqué par « … » (pas d'info-bulle sur ce réglage).
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur.
+
+### Nouveautés
+
+- **Interface** : carte *Masquage* = activation + icônes à masquer + barre des
+  tâches ; carte *Apparence* = thème + langue. La hauteur totale de la fenêtre
+  est inchangée (une ligne de 56 DIP passe d'*Apparence* à *Masquage*).
+- Version 1.3.1.
+
+### Tests
+
+- Build OK ; captures GUI en français et en anglais : ligne « Barre des
+  tâches » sous « Icônes à masquer », explication lisible, séparateurs et pied
+  de fenêtre corrects.
+- Non-régression : smoke test 49 vérifications (version 1.3.1), classifieur
+  32 cas, `test_log_io` ; CI GitHub Actions exécutée sur le commit poussé.
+
 ## 2026-12-22 — Version 1.3.0 : réduction adaptative de la barre des tâches jusqu'aux icônes
 
 ### ⚠️ Erreurs et problèmes

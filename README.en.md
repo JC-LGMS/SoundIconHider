@@ -22,9 +22,10 @@ any effect. This tool acts directly on the taskbar XAML UI.
   `install`/`uninstall`, `version`), resident agent and automatic startup at
   sign-in.
 - Graphical interface reorganised into cards: **Masking** (enable switch +
-  Volume / Network / Battery selection with icons on the buttons), **Startup
-  and alerts** (Start with Windows + failure notification), **Appearance**
-  (theme + language + taskbar buttons), **Status** and **Logs**; detailed
+  Volume / Network / Battery selection with icons on the buttons + “Taskbar”
+  setting with an explanation), **Startup and alerts** (Start with Windows +
+  failure notification), **Appearance** (theme + language), **Status** and
+  **Logs**; detailed
   status, colour-coded Agent and Payload logs (errors and warnings are
   highlighted), **clickable log file names** (opens Explorer with the file
   selected) and a **trash button with confirmation** to clear application
@@ -101,7 +102,7 @@ feature must keep this GUI/CLI parity:
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\SoundIconHider`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.3.0`; version is also shown centred at the bottom of the window and in `status` |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.3.1`; version is also shown centred at the bottom of the window and in `status` |
 | Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
@@ -338,7 +339,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.3.0)
+src\common\Version.h                  shared version (1.3.1)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)
