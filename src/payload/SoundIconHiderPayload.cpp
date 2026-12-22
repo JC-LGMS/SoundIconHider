@@ -88,6 +88,12 @@ constexpr DWORD kIconsDefault = kIconVolume;
 // Largeur (DIP) des boutons d'applications en mode compact (icônes seules) :
 // identique aux boutons épinglés (SmallTaskbarButtonExtent).
 constexpr DWORD kTaskbarCompactWidth = 32;
+// Bornes (DIP) de la largeur adaptative des boutons d'applications :
+// 32 = icône seule, 180 = largeur maximale Windows des boutons étiquetés.
+constexpr double kTaskbarAdaptiveMinWidth = 32.0;
+constexpr double kTaskbarAdaptiveMaxWidth = 180.0;
+// En dessous de cette largeur, le libellé est masqué (icône seule).
+constexpr double kTaskbarLabelMinWidth = 48.0;
 
 using sih::kRegSubKey;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
@@ -1060,6 +1066,38 @@ std::vector<TaskbarButtonEntry> g_taskbarButtons;
 Core::CoreDispatcher g_taskbarDispatcher{nullptr};
 std::mutex g_taskbarDispatcherMutex;
 
+void EnsureTaskbarEntryLabel(TaskbarButtonEntry& entry,
+                             FrameworkElement button) {
+    if (entry.label) {
+        if (entry.label.get()) {
+            return;
+        }
+        entry.label = {};
+        entry.originalLabelVisibilityKnown = false;
+    }
+    if (entry.originalLabelVisibilityKnown) {
+        return;
+    }
+    try {
+        if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
+            if (auto label = FindChildByName(iconPanel, L"LabelControl")) {
+                entry.label = winrt::make_weak(label);
+                entry.originalLabelVisibility = label.Visibility();
+                entry.originalLabelVisibilityKnown = true;
+            }
+        }
+    } catch (...) {
+    }
+}
+
+bool SameTaskbarElement(const FrameworkElement& a,
+                        const FrameworkElement& b) {
+    if (!a || !b) {
+        return false;
+    }
+    return winrt::get_abi(a) == winrt::get_abi(b);
+}
+
 TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
     g_taskbarButtons.erase(
         std::remove_if(g_taskbarButtons.begin(), g_taskbarButtons.end(),
@@ -1068,7 +1106,8 @@ TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
                        }),
         g_taskbarButtons.end());
     for (auto& entry : g_taskbarButtons) {
-        if (entry.button.get() == button) {
+        if (auto existing = entry.button.get();
+            existing && SameTaskbarElement(existing, button)) {
             return &entry;
         }
     }
@@ -1080,13 +1119,7 @@ TaskbarButtonEntry* FindTaskbarEntry(FrameworkElement button, bool create) {
     try {
         entry.originalWidth = button.Width();
         entry.originalWidthKnown = true;
-        if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
-            if (auto label = FindChildByName(iconPanel, L"LabelControl")) {
-                entry.label = winrt::make_weak(label);
-                entry.originalLabelVisibility = label.Visibility();
-                entry.originalLabelVisibilityKnown = true;
-            }
-        }
+        EnsureTaskbarEntryLabel(entry, button);
         if (auto dispatcher = button.Dispatcher()) {
             std::lock_guard<std::mutex> lock(g_taskbarDispatcherMutex);
             if (!g_taskbarDispatcher) {
@@ -1104,22 +1137,8 @@ void ApplyTaskbarEntry(TaskbarButtonEntry& entry, DWORD target) {
     if (!button) {
         return;
     }
-    FrameworkElement label = nullptr;
-    if (auto existing = entry.label.get()) {
-        label = existing;
-    } else if (!entry.originalLabelVisibilityKnown) {
-        try {
-            if (auto iconPanel = FindChildByName(button, L"IconPanel")) {
-                if (auto found = FindChildByName(iconPanel, L"LabelControl")) {
-                    label = found;
-                    entry.label = winrt::make_weak(found);
-                    entry.originalLabelVisibility = found.Visibility();
-                    entry.originalLabelVisibilityKnown = true;
-                }
-            }
-        } catch (...) {
-        }
-    }
+    EnsureTaskbarEntryLabel(entry, button);
+    FrameworkElement label = entry.label.get();
     if (target > 0) {
         if (label && label.Visibility() != Visibility::Collapsed) {
             label.Visibility(Visibility::Collapsed);
@@ -1147,14 +1166,224 @@ void ApplyTaskbarEntry(TaskbarButtonEntry& entry, DWORD target) {
     }
 }
 
-void ReapplyTaskbarButtonsOnUIThread() {
-    const DWORD target = CurrentTaskbarCompactWidth();
+bool IsRepeaterTaskbarButton(FrameworkElement button,
+                             FrameworkElement* repeaterOut = nullptr) {
+    try {
+        auto parent = Media::VisualTreeHelper::GetParent(button)
+                          .try_as<FrameworkElement>();
+        if (parent && parent.Name() == L"TaskbarFrameRepeater") {
+            if (repeaterOut) {
+                *repeaterOut = parent;
+            }
+            return true;
+        }
+    } catch (...) {
+    }
+    return false;
+}
+
+bool IsRunningLabeledEntry(TaskbarButtonEntry& entry) {
+    if (!entry.originalLabelVisibilityKnown) {
+        if (auto button = entry.button.get()) {
+            EnsureTaskbarEntryLabel(entry, button);
+        }
+    }
+    return entry.originalLabelVisibilityKnown &&
+           entry.originalLabelVisibility == Visibility::Visible;
+}
+
+void RestoreAllTaskbarEntries() {
     for (auto& entry : g_taskbarButtons) {
         try {
-            ApplyTaskbarEntry(entry, target);
+            ApplyTaskbarEntry(entry, 0);
         } catch (...) {
         }
     }
+}
+
+// Répartition adaptative : les boutons des applications en cours (avec
+// libellé) se partagent la place disponible entre le bouton Démarrer et la
+// zone de notification. Ils se réduisent progressivement ; sous
+// kTaskbarLabelMinWidth le libellé est masqué et le bouton continue de se
+// réduire jusqu'à kTaskbarAdaptiveMinWidth avant que Windows ne bascule les
+// applications en trop dans le menu « ... ».
+void ApplyAdaptiveTaskbarLayout() {
+    static bool applying = false;
+    if (applying) {
+        return;
+    }
+    struct Guard {
+        bool& flag;
+        ~Guard() { flag = false; }
+    } guard{applying};
+    applying = true;
+    try {
+        g_taskbarButtons.erase(
+            std::remove_if(g_taskbarButtons.begin(), g_taskbarButtons.end(),
+                           [](const TaskbarButtonEntry& e) {
+                               return !e.button.get();
+                           }),
+            g_taskbarButtons.end());
+        if (CurrentTaskbarCompactWidth() == 0) {
+            RestoreAllTaskbarEntries();
+            return;
+        }
+        for (auto& entry : g_taskbarButtons) {
+            if (auto button = entry.button.get()) {
+                EnsureTaskbarEntryLabel(entry, button);
+            }
+        }
+        FrameworkElement repeater = nullptr;
+        for (auto& entry : g_taskbarButtons) {
+            if (auto button = entry.button.get()) {
+                if (IsRepeaterTaskbarButton(button, &repeater)) {
+                    break;
+                }
+            }
+        }
+        if (!repeater) {
+            return;
+        }
+        std::vector<FrameworkElement> children;
+        EnumChildElements(repeater, [&](FrameworkElement child) {
+            children.push_back(child);
+            return false;
+        });
+        if (children.empty()) {
+            return;
+        }
+        // Limite droite : l'extension de barre des tâches la plus à droite
+        // (zone de notification / horloge).
+        double endX = 0.0;
+        double bestRight = -1.0;
+        int extensionIndex = -1;
+        for (size_t i = 0; i < children.size(); ++i) {
+            const std::wstring cls =
+                winrt::get_class_name(children[i]).c_str();
+            if (cls == L"Taskbar.TaskbarExtensionElement") {
+                const auto offset = children[i].ActualOffset();
+                const double right = offset.x + children[i].ActualWidth();
+                if (right > bestRight) {
+                    bestRight = right;
+                    extensionIndex = static_cast<int>(i);
+                    endX = offset.x;
+                }
+            }
+        }
+        if (extensionIndex < 0 || endX <= 0.0) {
+            return;
+        }
+        auto isRunningChild = [&](FrameworkElement child) {
+            for (auto& entry : g_taskbarButtons) {
+                auto button = entry.button.get();
+                if (button && SameTaskbarElement(button, child)) {
+                    return IsRunningLabeledEntry(entry);
+                }
+            }
+            return false;
+        };
+        double fixedWidth = 0.0;
+        for (size_t i = 0; i < children.size(); ++i) {
+            if (static_cast<int>(i) == extensionIndex) {
+                continue;
+            }
+            const auto offset = children[i].ActualOffset();
+            if (offset.x < 0.0) {
+                continue;
+            }
+            if (offset.x >= 0.0 && offset.x < endX && isRunningChild(children[i])) {
+                continue;
+            }
+            fixedWidth += children[i].ActualWidth();
+        }
+        auto isActiveChild = [&](FrameworkElement button) {
+            for (auto& child : children) {
+                if (SameTaskbarElement(child, button)) {
+                    const double x = child.ActualOffset().x;
+                    return x >= 0.0 && x < endX;
+                }
+            }
+            return false;
+        };
+        int trackedRunning = 0;
+        int runningCount = 0;
+        int visibleRunning = 0;
+        for (auto& entry : g_taskbarButtons) {
+            auto button = entry.button.get();
+            if (!button || !IsRepeaterTaskbarButton(button)) {
+                continue;
+            }
+            if (IsRunningLabeledEntry(entry)) {
+                ++trackedRunning;
+                if (isActiveChild(button)) {
+                    ++runningCount;
+                    try {
+                        if (button.Visibility() == Visibility::Visible) {
+                            ++visibleRunning;
+                        }
+                    } catch (...) {
+                    }
+                }
+            }
+        }
+        if (runningCount <= 0) {
+            RestoreAllTaskbarEntries();
+            return;
+        }
+        double width = (endX - fixedWidth) / runningCount;
+        if (width > kTaskbarAdaptiveMaxWidth) {
+            width = kTaskbarAdaptiveMaxWidth;
+        }
+        if (width < kTaskbarAdaptiveMinWidth) {
+            width = kTaskbarAdaptiveMinWidth;
+        }
+        const bool showLabel = width >= kTaskbarLabelMinWidth;
+        {
+            static double lastLoggedWidth = -1.0;
+            static int lastLoggedRunning = -1;
+            if (width != lastLoggedWidth || runningCount != lastLoggedRunning) {
+                lastLoggedWidth = width;
+                lastLoggedRunning = runningCount;
+                Log(L"Adaptive: endX=%.1f fixed=%.1f running=%d visible=%d (tracked=%d) children=%d width=%.1f label=%d",
+                    endX, fixedWidth, runningCount, visibleRunning,
+                    trackedRunning, static_cast<int>(children.size()), width,
+                    showLabel ? 1 : 0);
+            }
+        }
+        for (auto& entry : g_taskbarButtons) {
+            auto button = entry.button.get();
+            if (!button || !IsRepeaterTaskbarButton(button) ||
+                !isActiveChild(button)) {
+                continue;
+            }
+            if (!IsRunningLabeledEntry(entry)) {
+                try {
+                    ApplyTaskbarEntry(entry, 0);
+                } catch (...) {
+                }
+                continue;
+            }
+            try {
+                if (auto label = entry.label.get()) {
+                    const Visibility wanted =
+                        showLabel ? entry.originalLabelVisibility
+                                  : Visibility::Collapsed;
+                    if (label.Visibility() != wanted) {
+                        label.Visibility(wanted);
+                    }
+                }
+                if (button.Width() != width) {
+                    button.Width(width);
+                }
+            } catch (...) {
+            }
+        }
+    } catch (...) {
+    }
+}
+
+void ReapplyTaskbarButtonsOnUIThread() {
+    ApplyAdaptiveTaskbarLayout();
 }
 
 void PostTaskbarReapply() {
@@ -1175,6 +1404,16 @@ void PostTaskbarReapply() {
     }
 }
 
+DWORD WINAPI TaskbarWatchThread(LPVOID) {
+    for (;;) {
+        if (CurrentTaskbarCompactWidth() != 0) {
+            PostTaskbarReapply();
+        }
+        Sleep(400);
+    }
+    return 0;
+}
+
 void WINAPI UpdateVisualStatesHook(void* pThis) {
     g_updateVisualStatesOriginal(pThis);
     try {
@@ -1182,10 +1421,10 @@ void WINAPI UpdateVisualStatesHook(void* pThis) {
         if (!button) {
             return;
         }
-        TaskbarButtonEntry* entry = FindTaskbarEntry(button, true);
-        if (entry) {
-            ApplyTaskbarEntry(*entry, CurrentTaskbarCompactWidth());
+        if (!FindTaskbarEntry(button, true)) {
+            return;
         }
+        ApplyAdaptiveTaskbarLayout();
     } catch (...) {
     }
 }
@@ -1366,6 +1605,11 @@ DWORD WINAPI InitThread(LPVOID) {
     HANDLE thread = CreateThread(nullptr, 0, SettingsWatcherThread, nullptr, 0, nullptr);
     if (thread) {
         CloseHandle(thread);
+    }
+    HANDLE taskbarThread =
+        CreateThread(nullptr, 0, TaskbarWatchThread, nullptr, 0, nullptr);
+    if (taskbarThread) {
+        CloseHandle(taskbarThread);
     }
     return 0;
 }

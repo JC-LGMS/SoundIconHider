@@ -1434,8 +1434,8 @@ void PaintWindow(HWND hwnd) {
               g.theme.text, leftEllipsis);
     const wchar_t* compactSubtitle =
         g.taskbarCompactWanted
-            ? T(L"Boutons compacts (icônes seules)",
-                L"Compact buttons (icons only)")
+            ? T(L"Réduction auto jusqu'aux icônes",
+                L"Auto-shrink down to icons")
             : T(L"Boutons Windows par défaut", L"Default Windows buttons");
     r = {contentLeft, appearanceTop3 + Px(28), compactTextRight,
          appearanceTop3 + Px(48)};
@@ -1649,8 +1649,8 @@ void Refresh() {
                   T(L"Aide sur l'installation", L"Install help"));
     SetButtonText(g.compact,
                   g.taskbarCompactWanted
-                      ? T(L"Barre des tâches : boutons compacts (activé)",
-                          L"Taskbar: compact buttons (enabled)")
+                      ? T(L"Barre des tâches : réduction automatique (activé)",
+                          L"Taskbar: auto-shrink (enabled)")
                       : T(L"Barre des tâches : boutons par défaut (désactivé)",
                           L"Taskbar: default buttons (disabled)"));
     SetButtonText(g.logClear,

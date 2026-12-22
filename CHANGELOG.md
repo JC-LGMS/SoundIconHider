@@ -37,9 +37,71 @@ Toutes les dates sont au format AAAA-MM-JJ.
   tooltip standard de Windows (fond clair même avec le thème sombre de
   l'application) et s'affiche au survol ; texte accessible du bouton défini
   pour les lecteurs d'écran.
-- ⚠️ **Barre des tâches compacte** : largeur fixe 32 DIP (icônes seules),
-  active uniquement quand le masquage est activé (`on`), non testée sur barre
-  des tâches verticale ou secondaire (multi-écrans).
+- ⚠️ **Barre des tâches adaptative** : bornes fixes 32–180 DIP (libellé masqué
+  sous 48 DIP), active uniquement quand le masquage est activé (`on`), non
+  testée sur barre des tâches verticale ou secondaire (multi-écrans) ; le menu
+  « ... » de Windows reste utilisé quand tous les boutons sont à 32 DIP.
+
+## 2026-12-22 — Version 1.3.0 : réduction adaptative de la barre des tâches jusqu'aux icônes
+
+### ⚠️ Erreurs et problèmes
+
+- ⚠️ **Corrigé — largeur forcée à 32 DIP en permanence** : la version 1.2.0
+  réduisait tous les boutons d'applications à une icône dès l'activation,
+  même quand la barre avait de la place, au lieu de ne réduire que lorsqu'elle
+  se remplit. → répartition adaptative : chaque bouton d'application en cours
+  reçoit `espace disponible / nombre de boutons`, borné entre 32 et 180 DIP ;
+  sous 48 DIP le libellé est masqué et la largeur continue de diminuer jusqu'à
+  32 DIP avant que Windows n'affiche « ... » pour les applications en trop.
+- ⚠️ **Corrigé — boutons recyclés/obsolètes comptés dans le calcul** : après
+  fermeture de fenêtres, des `TaskListButton` recyclés du
+  `TaskbarFrameRepeater` restaient dans les enfants et étaient comptés, ce qui
+  bloquait la largeur à sa valeur réduite (libellés masqués alors que la barre
+  était presque vide). → seuls les enfants actifs
+  (`0 <= x < début de Taskbar.TaskbarExtensionElement`) sont comptés/appliqués ;
+  vérifié après fermeture de 16 onglets console : retour de
+  `running=36/label=0/largeur=38,2` à `running=20/label=1/largeur=67,2`.
+- ⚠️ **Corrigé — égalité des objets WinRT** : `weak_ref::get() == button`
+  pouvait créer des entrées en double lors des mises à jour de boutons ; →
+  comparaison par `winrt::get_abi` (`SameTaskbarElement`).
+- ⚠️ **Limite — bornes et latence** : largeurs bornées à 32–180 DIP, libellé
+  masqué sous 48 DIP, réévaluation toutes les ~400 ms (latence maximale
+  perceptible ~0,4 s) et à chaque `UpdateVisualStates` ; au-delà de la capacité
+  à 32 DIP par bouton, le menu « ... » de Windows reste utilisé. Barres
+  verticales/secondaires non testées ; signatures `Taskbar.View.dll`
+  2610.27000.0 uniquement.
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur.
+
+### Nouveautés
+
+- **Réduction adaptative** : réutilisation du réglage `TaskbarCompact`
+  (`compact on|off`, interrupteur « Barre des tâches » dans Apparence) avec un
+  nouveau comportement automatique : libellés et largeurs Windows conservés
+  quand il y a de la place, réduction progressive jusqu'aux icônes quand la
+  barre se remplit, sans afficher « ... » tant que les boutons peuvent encore
+  se réduire.
+- **Payload** : répartition calculée à partir des enfants actifs du
+  `TaskbarFrameRepeater` et de l'extension droite
+  (`Taskbar.TaskbarExtensionElement`), thread de surveillance
+  (`TaskbarWatchThread`, 400 ms) + réapplication via `CoreDispatcher` ;
+  largeur et visibilité du libellé d'origine mémorisées et restaurées par
+  `compact off` ou `off`.
+- **Libellés** : interface, CLI et `status` mis à jour (« Réduction auto
+  jusqu'aux icônes » / « Auto-shrink down to icons »), version 1.3.0.
+
+### Tests
+
+- Barre avec 20 boutons d'applications : largeur ~67 DIP, libellés visibles,
+  aucun « ... » (boutons UIA visibles avant/après).
+- Ouverture de 8 puis 8 fenêtres console : 26 boutons → largeur 52,9 DIP
+  (libellés visibles, 30/30 visibles, overflow 0) ; 36 boutons → largeur
+  38,2 DIP, libellés masqués (`label=0`), 40/40 visibles, overflow 0.
+- Fermeture des fenêtres console : retour à 20 boutons actifs, largeur 67,2
+  DIP, libellés réaffichés (`label=1`) malgré 35 entrées suivies (15 recyclées
+  ignorées).
+- `compact off/on`, `off`/`on --log` : restauration puis réapplication à chaud ;
+  `VOLUME ABSENT` ; smoke test 49 vérifications, classifieur 32 cas,
+  `test_log_io` OK ; CI GitHub Actions sur le commit poussé.
 
 ## 2026-12-22 — Version 1.2.0 : barre des tâches compacte (icônes seules)
 

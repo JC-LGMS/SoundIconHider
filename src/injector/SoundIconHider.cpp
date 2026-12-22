@@ -13,7 +13,7 @@
 //   SoundIconHider.exe lang auto|fr|en         règle la langue (FR/EN)
 //   SoundIconHider.exe icons [...]             choisit les icônes système à masquer
 //   SoundIconHider.exe notify on|off           active/désactive la notification d'échec
-//   SoundIconHider.exe compact on|off          boutons d'applications compacts (icônes seules)
+//   SoundIconHider.exe compact on|off          réduit les boutons de la barre des tâches jusqu'aux icônes
 //   SoundIconHider.exe about                   informations sur l'application
 //   SoundIconHider.exe install|uninstall       installe dans LOCALAPPDATA/Programs ou désinstalle
 //   SoundIconHider.exe version                 affiche la version (alias --version, -v)
@@ -788,7 +788,8 @@ int CmdStatus() {
                                    : T(L"désactivée", L"disabled"));
     wprintf(T(L"Barre des tâches: %s\n", L"Taskbar        : %s\n"),
             ReadDword(L"TaskbarCompact", 0)
-                ? T(L"boutons compacts (icônes seules)", L"compact buttons (icons only)")
+                ? T(L"réduction auto jusqu'aux icônes",
+                    L"auto-shrink down to icons")
                 : T(L"boutons par défaut", L"default buttons"));
     const DWORD theme = ReadDword(L"GuiTheme", 0);
     const wchar_t* themeText =
@@ -850,11 +851,12 @@ int CmdCompact(bool enable) {
                   L"Unable to write the TaskbarCompact setting.\n"));
         return 2;
     }
-    wprintf(T(L"OK : boutons de la barre des tâches %s.\n",
-              L"OK: taskbar buttons %s.\n"),
-            enable ? T(L"compacts (icônes seules, actif quand le masquage est activé)",
-                       L"compact (icons only, active when masking is enabled)")
-                   : T(L"par défaut", L"default"));
+    wprintf(T(L"OK : réduction automatique des boutons de la barre des tâches jusqu'aux icônes %s.\n",
+              L"OK: automatic shrinking of taskbar buttons down to icons %s.\n"),
+            enable ? T(L"activée (agit quand le masquage est activé)",
+                       L"enabled (acts while masking is enabled)")
+                   : T(L"désactivée (boutons par défaut)",
+                       L"disabled (default buttons)"));
     return 0;
 }
 
@@ -1206,7 +1208,7 @@ void PrintUsage() {
         L"  SoundIconHider.exe icons [all|none|volume,network,battery]\n"
         L"                                            choisit les icônes système à masquer\n"
         L"  SoundIconHider.exe notify on|off          active/désactive la notification d'échec\n"
-        L"  SoundIconHider.exe compact on|off         boutons d'applications compacts (icônes seules)\n"
+        L"  SoundIconHider.exe compact on|off         réduit les boutons d'applications jusqu'aux icônes quand la barre est pleine\n"
         L"  SoundIconHider.exe about                  informations sur l'application\n"
         L"  SoundIconHider.exe install|uninstall      installe dans LOCALAPPDATA/Programs (raccourci + clé Run) ou désinstalle\n"
         L"  SoundIconHider.exe version                affiche la version (alias : --version, -v)\n",
@@ -1223,7 +1225,7 @@ void PrintUsage() {
         L"  SoundIconHider.exe icons [all|none|volume,network,battery]\n"
         L"                                            chooses which system icons to hide\n"
         L"  SoundIconHider.exe notify on|off          enables/disables the failure notification\n"
-        L"  SoundIconHider.exe compact on|off         compact application buttons (icons only)\n"
+        L"  SoundIconHider.exe compact on|off         shrinks application buttons down to icons as the taskbar fills\n"
         L"  SoundIconHider.exe about                  application information\n"
         L"  SoundIconHider.exe install|uninstall      installs to LOCALAPPDATA/Programs (shortcut + Run value) or uninstalls\n"
         L"  SoundIconHider.exe version                shows the version (aliases: --version, -v)\n"));

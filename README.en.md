@@ -35,11 +35,14 @@ any effect. This tool acts directly on the taskbar XAML UI.
   Contrast mode) following the Windows accent colour, **French or English
   UI** (`Auto` follows Windows, manual `FR`/`EN`), mixed-DPI monitor support,
   and window position/size persistence.
-- **Compact taskbar** (`compact on|off`, `TaskbarCompact`): running
-  application buttons (with labels) are reduced to a single-icon width
-  (32 DIP) and their label is hidden; pinned buttons and Start keep their
-  Windows size. Applied live without restarting explorer, active while
-  masking is enabled (`on`), restored by `off`.
+- **Adaptive taskbar** (`compact on|off`, `TaskbarCompact`): as the taskbar
+  fills, running application buttons (with labels) progressively shrink to
+  share the space between Start and the notification area; below 48 DIP the
+  label is hidden and the button keeps shrinking down to 32 DIP (icon only)
+  before Windows moves excess applications into the “...” overflow menu.
+  Pinned buttons and Start keep their Windows size. Applied live without
+  restarting explorer, active while masking is enabled (`on`), restored by
+  `off`.
 - Automatic `SystemTray.dll` and `Taskbar.View.dll` detection by signature (no
   hard-coded RVA or `TimeDateStamp`) and a system notification when masking
   fails (can be disabled, `Notify`).
@@ -68,7 +71,7 @@ cd bin
 .\SoundIconHider.exe log clear --yes # clears agent.log / payload.log and their .old files
 .\SoundIconHider.exe notify on       # enables the failure notification (default)
 .\SoundIconHider.exe notify off      # disables the failure notification
-.\SoundIconHider.exe compact on      # compact application buttons (icons only)
+.\SoundIconHider.exe compact on      # shrinks application buttons down to icons as the taskbar fills
 .\SoundIconHider.exe compact off     # default Windows buttons
 .\SoundIconHider.exe theme auto      # interface theme: follows Windows
 .\SoundIconHider.exe theme light     # light theme (alias: clair)
@@ -93,12 +96,12 @@ feature must keep this GUI/CLI parity:
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
 | Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
 | Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
-| Compact taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shrinks running application buttons to one icon (32 DIP, label hidden); applied live, active while masking is enabled (`on`) |
+| Adaptive taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shares the space between Start and the notification area by shrinking running application buttons from 180 down to 32 DIP, label hidden below 48 DIP; applied live, active while masking is enabled (`on`) |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits (same panel in the UI) |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\SoundIconHider`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (logs kept) |
-| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.2.0`; version is also shown centred at the bottom of the window and in `status` |
+| Version | `version` (or `--version`, `-v`) | Prints `SoundIconHider 1.3.0`; version is also shown centred at the bottom of the window and in `status` |
 | Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
 
 - `on` writes `HKCU\Software\SoundIconHider\Enabled=1`, installs the
@@ -111,11 +114,14 @@ feature must keep this GUI/CLI parity:
   the taskbar buttons (original labels and widths), the agent stops and the
   Run value is removed. The payload stays loaded in explorer until its next
   restart, with no effect.
-- `compact on` sets running labelled application buttons to a single-icon
-  width (32 DIP) and hides their label; pinned buttons and Start are left
-  unchanged. The change applies live without restarting explorer; `compact
-  off` restores the original labels and widths. The setting only acts while
-  masking is enabled (`on`).
+- `compact on` enables adaptive distribution of running application buttons
+  between Start and the notification area: width computed from free space,
+  clamped between 32 DIP (icon only) and 180 DIP; below 48 DIP the label is
+  hidden and the button keeps shrinking down to 32 DIP before Windows shows the
+  “...” menu for excess applications. Pinned buttons and Start are left
+  unchanged. The change applies live (re-evaluated about every 400 ms and on
+  every button update); `compact off` restores the original labels and widths.
+  The setting only acts while masking is enabled (`on`).
 - `install` copies `SoundIconHider.exe`, `SoundIconHiderAgent.exe`,
   `SoundIconHiderGui.exe` and `SoundIconHiderPayload.dll` to
   `%LOCALAPPDATA%\Programs\SoundIconHider` (no elevation), creates the
@@ -190,16 +196,21 @@ clears the application logs after confirmation (same files as
 
 Masking only affects the selected notification area system icons. The volume
 slider in the Quick Settings flyout and third-party icons (for example
-EarTrumpet) are not modified. In compact mode, only running application
-buttons (with visible labels) shrink to an icon; pinned buttons and Start keep
-their Windows size.
+EarTrumpet) are not modified. In adaptive taskbar mode, only running
+application buttons (with visible labels) shrink, progressively down to an
+icon; pinned buttons and Start keep their Windows size.
 
 For `TaskbarCompact=1` (with `Enabled=1`), the payload also hooks
 `ITaskbarButton::get_MinScalableWidth` and `TaskListButton::UpdateVisualStates`
-in `Taskbar.View.dll`: each application button gets `Width=32` DIP and its
-`LabelControl` is hidden. The original width and label visibility are
-remembered per button and restored when the option is disabled or on `off`
-(`compact off`, before/after screenshots verified).
+in `Taskbar.View.dll`. On each evaluation (layout change, window open/close,
+about every 400 ms) the payload walks the active children of
+`TaskbarFrameRepeater`, identifies running application buttons with a label,
+computes the free space between Start and the right-hand extension
+(notification area) and shares it among them: width clamped to `[32, 180]`
+DIP, `LabelControl` hidden below 48 DIP. The original width and label
+visibility are remembered per button and restored when the option is disabled
+or on `off` (before/after screenshots verified, including with 36 application
+buttons).
 
 ## Building
 
@@ -259,14 +270,14 @@ not hidden. To update:
 3. Update `kCtorSignature` in the payload (checking it remains unique in
    `.text`), then rebuild.
 
-Targeted `Taskbar.View.dll` (compact taskbar mode):
+Targeted `Taskbar.View.dll` (adaptive taskbar mode):
 
 | Item | Value |
 |---|---|
 | Module | `C:\Windows\SystemApps\MicrosoftWindows.Client.Core_cw5n1h2txyewy\Taskbar.View.dll`, version 2610.27000.0 (Windows 11 26H2, build 26300.10253) |
 | Hook 1 | `ITaskbarButton::get_MinScalableWidth` (TaskListButton), 32-byte signature `48 89 5C 24 10 57 48 83 EC 20 48 8B FA 48 8B D9 48 8D 81 CC 03 00 00 B9 EC 03 00 00 48 85 DB 48`, observed RVA `0x121900`, must be **unique** |
 | Hook 2 | `TaskListButton::UpdateVisualStates`, 32-byte signature `48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC 00`, observed RVA `0x41B10`, must be **unique** |
-| Effect | `Width=32` DIP and hidden `LabelControl` for running application buttons; original state restored per button |
+| Effect | Adaptive distribution of space between Start and the notification area: running application button width clamped between 32 DIP (icon only) and 180 DIP, `LabelControl` hidden below 48 DIP; original state restored per button |
 
 If either `Taskbar.View.dll` signature is missing or ambiguous, the payload
 logs it (module timestamp and size), does not install the affected compact
@@ -291,10 +302,12 @@ Known limitations:
 - Automatic detection relies on the exact constructor signature of a given
   `SystemTray.dll` version: a Windows update usually changes the binary and
   requires updating `kCtorSignature`.
-- Compact taskbar mode targets `Taskbar.View.dll` 2610.27000.0 through two
-  signatures (same version limitation); the compact width is fixed (32 DIP,
-  icons only) and the setting only acts while masking is enabled (`on`).
-  Vertical and secondary (multi-monitor) taskbars were not tested.
+- Adaptive taskbar mode targets `Taskbar.View.dll` 2610.27000.0 through two
+  signatures (same version limitation); bounds are fixed (32 to 180 DIP, label
+  hidden below 48 DIP) and the setting only acts while masking is enabled
+  (`on`). Once every running application is at 32 DIP, Windows’ “...” menu is
+  still used for applications that no longer fit. Vertical and secondary
+  (multi-monitor) taskbars were not tested.
 - Network/Battery identification relies on the Segoe Fluent glyphs listed by
   the Windhawk mod; an unknown glyph on an icon already hidden by the payload
   stays hidden while `Enabled=1` and is restored on `off`.
@@ -325,7 +338,7 @@ Known limitations:
 build.cmd                              build (icon resource included)
 .github\workflows\build.yml            GitHub Actions CI (build + tests)
 src\common\Lang.h                     shared language setting (Lang, Auto/FR/EN)
-src\common\Version.h                  shared version (1.2.0)
+src\common\Version.h                  shared version (1.3.0)
 src\gui\LogClassifier.h               FR/EN log line classifier
 src\gui\LogIo.h                       log tail reader + sliding window update
 src\payload\SoundIconHiderPayload.cpp  injected DLL (hook + XAML masking)
