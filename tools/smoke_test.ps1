@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jean-Cyril Poiraud <jclgms@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Smoke test CLI : vérifie les options autostart/log/theme/lang/icons/notify/
+# Smoke test CLI : vérifie les options autostart/log/theme/lang/icons/compact/reorder/
 # status/about/version et les codes d'erreur, puis restaure les valeurs
 # d'origine (ne touche pas à Enabled ni aux journaux).
 param([string]$Exe = (Join-Path $PSScriptRoot '..\bin\TraySlim.exe'))
@@ -42,7 +42,6 @@ function Get-RunValue {
 function Restore-Values($values) {
   foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
                       @('Lang', $values.Lang), @('HideIcons', $values.HideIcons),
-                      @('Notify', $values.Notify),
                       @('TaskbarCompact', $values.TaskbarCompact),
                       @('ThumbnailReorder', $values.ThumbnailReorder))) {
     $name = $pair[0]
@@ -73,12 +72,11 @@ $origLog = Get-RegDword 'Log'
 $origTheme = Get-RegDword 'GuiTheme'
 $origLang = Get-RegDword 'Lang'
 $origIcons = Get-RegDword 'HideIcons'
-$origNotify = Get-RegDword 'Notify'
 $origCompact = Get-RegDword 'TaskbarCompact'
 $origReorder = Get-RegDword 'ThumbnailReorder'
 $origRun = Get-RunValue
 [pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang
-                   HideIcons = $origIcons; Notify = $origNotify
+                   HideIcons = $origIcons
                    TaskbarCompact = $origCompact
                    ThumbnailReorder = $origReorder
                    Run = $origRun } | Export-Clixml -Path $backupFile
@@ -155,12 +153,6 @@ try {
   Check ($r.Code -eq 2) 'icons invalide -> code 2'
   $r = Invoke-Cli @('status')
   Check ($r.Out -match 'volume') 'status affiche les icones'
-  $r = Invoke-Cli @('notify', 'off')
-  Check ($r.Code -eq 0 -and (Get-RegDword 'Notify') -eq 0) 'notify off -> Notify=0'
-  $r = Invoke-Cli @('notify', 'on')
-  Check ($r.Code -eq 0 -and (Get-RegDword 'Notify') -eq 1) 'notify on -> Notify=1'
-  $r = Invoke-Cli @('notify', 'peut-etre')
-  Check ($r.Code -eq 2) 'notify invalide -> code 2'
   $r = Invoke-Cli @('compact', 'on')
   Check ($r.Code -eq 0 -and (Get-RegDword 'TaskbarCompact') -eq 1) 'compact on -> TaskbarCompact=1'
   $r = Invoke-Cli @('compact', 'off')
@@ -177,8 +169,6 @@ try {
   Check ($r.Code -eq 2) 'reorder invalide -> code 2'
   $r = Invoke-Cli @('status')
   Check ($r.Out -match '(Barre des t|Taskbar)') 'status affiche la barre des taches'
-  $r = Invoke-Cli @('status')
-  Check ($r.Out -match '(Notification|Notification)') 'status affiche la notification'
   $r = Invoke-Cli @('about')
   Check ($r.Code -eq 0 -and $r.Out -match 'GPL-3\.0-or-later' -and
          $r.Out -match 'github\.com/JC-LGMS/TraySlim') 'about'
@@ -194,7 +184,7 @@ try {
   Check ($r.Code -eq 2) 'uninstall argument en trop -> code 2'
 } finally {
   Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme
-    Lang = $origLang; HideIcons = $origIcons; Notify = $origNotify
+    Lang = $origLang; HideIcons = $origIcons
     TaskbarCompact = $origCompact; ThumbnailReorder = $origReorder
     Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue

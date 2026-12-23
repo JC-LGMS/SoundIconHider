@@ -29,14 +29,14 @@ patch release tagged `vX.Y.Z`.
 - Everything runs as a standard user, with no administrator rights; per-user
   settings under `HKCU` and full reversibility (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
-  `notify`, `log`, `theme`, `lang`, `about`, `update-check`,
+  `log`, `theme`, `lang`, `about`, `update-check`,
   `install`/`uninstall`, `version`), resident agent and automatic startup at
   sign-in.
-- Graphical interface reorganised into cards: **Masking** (enable switch +
-  Volume / Network / Battery selection with icons on the buttons + “Taskbar”
-  and “Thumbnails” settings with explanations), **Startup and alerts** (Start with Windows +
-  failure notification), **Appearance** (theme + language), **Status** and
-  **Logs**; detailed
+- Graphical interface reorganised into spaced cards: **Masking** (Volume /
+  Network / Battery buttons with icons, which enable or disable masking, plus
+  “Reduce width in the taskbar” and “Reorder windows in the taskbar” settings
+  with explanations), **Startup** (start with Windows), **Appearance** (theme +
+  language), **Status** and **Logs**; switches, 600 DIP wide window, detailed
   status, colour-coded Agent and Payload logs (errors and warnings are
   highlighted), **clickable log file names** (opens Explorer with the file
   selected) and a **trash button with confirmation** to clear application
@@ -65,7 +65,7 @@ patch release tagged `vX.Y.Z`.
   `reorder on` refuses the setting (code 2).
 - Automatic `SystemTray.dll` and `Taskbar.View.dll` detection by signature (no
   hard-coded RVA or `TimeDateStamp`) and a system notification when masking
-  fails (can be disabled, `Notify`).
+  fails (always active, no option).
 - Full French/English localisation: UI, CLI, agent and payload messages; log
   lines already written keep their original language.
 - **Opt-in update check**: “Check for updates” button in the About panel or
@@ -99,8 +99,6 @@ cd bin
 .\TraySlim.exe log path        # logs folder
 .\TraySlim.exe log open        # opens the logs folder in Explorer
 .\TraySlim.exe log clear --yes # clears agent.log / payload.log and their .old files
-.\TraySlim.exe notify on       # enables the failure notification (default)
-.\TraySlim.exe notify off      # disables the failure notification
 .\TraySlim.exe compact on      # shrinks application buttons down to icons as the taskbar fills
 .\TraySlim.exe compact off     # default Windows buttons
 .\TraySlim.exe reorder on      # reorders thumbnails by drag and drop (Windows 11 24H2+, adjacent)
@@ -128,7 +126,6 @@ feature must keep this GUI/CLI parity:
 | Start with Windows | `autostart on\|off` | Adds/removes only the Run value, without stopping the running agent |
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
 | Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
-| Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
 | Adaptive taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shares the space between Start and the notification area by shrinking running application buttons from 180 down to 32 DIP, label hidden below 48 DIP; applied live, active while masking is enabled (`on`) |
 | Thumbnail reordering | `reorder on\|off` | Writes `ThumbnailReorder` (default 0): drag and drop between **adjacent** thumbnails (Windows 11 24H2+ only); applied live, order not kept across an explorer restart; if the Windows version or signatures are unsuitable, `status`/the UI state it and `reorder on` returns code 2 |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
@@ -137,7 +134,7 @@ feature must keep this GUI/CLI parity:
 | Update check | `update-check` | Queries the latest GitHub release (WinHTTP, opt-in, no automatic call/download); returns 0 when up to date or newer version found, 1 on network/HTTP error |
 | Install / uninstall | `install` / `uninstall` | Copies the 4 binaries to `%LOCALAPPDATA%\Programs\TraySlim`, creates a Start menu shortcut and points the Run value to them; `uninstall` sets `Enabled=0`, removes the Run value and shortcut, and deletes installed files (files still in use are removed when TraySlim closes; logs kept) |
 | Version | `version` (or `--version`, `-v`) | Prints `TraySlim X.Y.Z` (version injected at build time from the Git tag); version is also shown centred at the bottom of the window and in `status` |
-| Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, notification, taskbar, theme, language, version |
+| Full status | `status` | Setting, agent, explorer, payload, hidden icons, autostart, logs, taskbar, thumbnails, theme, language, version |
 
 - `on` writes `HKCU\Software\TraySlim\Enabled=1`, installs the
   `TraySlim` value under
@@ -180,13 +177,15 @@ feature must keep this GUI/CLI parity:
   deletion as soon as TraySlim closes; the installed UI closes itself after
   confirmation so removal can proceed. Registry settings and logs are kept.
 - The graphical interface does not enable logs when opened: it keeps the
-  existing `Log` setting (use `log on|off` to change it) and calls
-  `TraySlim.exe on --log` / `off` (enabling from the UI therefore turns
-  logs on). The “Start with Windows” switch only drives the Run value without
+  existing `Log` setting (use `log on|off` to change it). The icon buttons drive
+  masking: selecting at least one icon calls `TraySlim.exe on --log` (therefore
+  enabling logs), deselecting the last one calls `off`. The failure notification
+  is always active (no option). The “Start with Windows” switch only drives the
+  Run value without
   stopping the running agent; its choice is preserved across `on`/`off`. When
   disabled, the icon stays hidden for the current session but will no longer
   be hidden automatically at the next sign-in until the agent is started
-  again. Changes made from the CLI (`autostart`, `icons`, `notify`, `compact`,
+  again. Changes made from the CLI (`autostart`, `icons`, `compact`,
   `reorder`, `theme`, `lang`) are reflected live in an open UI.
 
 ### Diagnostic logs
@@ -196,7 +195,7 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
 
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
-- `HKCU\Software\TraySlim`: `Enabled`, `HideIcons`, `Notify`,
+- `HKCU\Software\TraySlim`: `Enabled`, `HideIcons`,
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport`, `Log`,
   `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
@@ -233,7 +232,7 @@ clears the application logs after confirmation (same files as
    the payload reports it (`HookEarly=0`) and the agent then restarts explorer
    up to two times so it can inject early (`HookEarly=1`), only when explorer
    has just started (less than 2 minutes ago); otherwise it logs a warning,
-   shows a failure notification (if `Notify=1`) and asks to restart explorer
+   shows a failure notification and asks to restart explorer
    manually so open windows are not closed. This is the typical sign-in case:
    icons are hidden ~4–5 s after sign-in, with a brief explorer restart. If the
    `SystemTray.dll` signature is missing or ambiguous, or if `MH_CreateHook`
@@ -426,8 +425,8 @@ Known limitations:
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
-- CLI smoke test: `powershell -File tools\smoke_test.ps1` (53 checks; backs up
-  and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
+- CLI smoke test: `powershell -File tools\smoke_test.ps1` (49 checks; backs up
+  and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`,
   `TaskbarCompact`, `ThumbnailReorder` and the Run value; does not touch
   `Enabled` or logs); log
   classifier, log tail reader, update-check and agent decision self-tests:
