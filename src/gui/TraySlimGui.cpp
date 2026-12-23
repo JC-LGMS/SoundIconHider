@@ -46,6 +46,8 @@ using trayslim::kIconNetwork;
 using trayslim::kIconBattery;
 using trayslim::ReadDword;
 using trayslim::WriteDword;
+using trayslim::QueryThumbnailReorderStatus;
+using trayslim::ThumbnailReorderStatus;
 using trayslim::ModuleDir;
 using trayslim::ModulePath;
 using trayslim::InstallDir;
@@ -175,6 +177,7 @@ struct App {
     bool notifyWanted = true;
     bool taskbarCompactWanted = false;
     bool thumbnailReorderWanted = false;
+    bool thumbnailReorderSupported = false;
     DWORD hideIcons = 1;
     bool minimized = false;
     unsigned minimizedTicks = 0;
@@ -1342,9 +1345,17 @@ void PaintWindow(HWND hwnd) {
               r, g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, reorderTop + Px(28), reorderTextRight,
          reorderTop + Px(48)};
+    const auto reorderStatus = QueryThumbnailReorderStatus();
     DrawLabel(mem,
-              T(L"Glisser-déposer entre miniatures adjacentes (24H2+).",
-                L"Drag and drop between adjacent thumbnails (24H2+)."),
+              reorderStatus == ThumbnailReorderStatus::UnsupportedOs
+                  ? T(L"Non pris en charge (Windows 11 24H2+ requis).",
+                      L"Not supported (Windows 11 24H2+ required).")
+              : reorderStatus ==
+                        ThumbnailReorderStatus::UnsupportedSignatures
+                  ? T(L"Non pris en charge (signatures des hooks introuvables).",
+                      L"Not supported (hook signatures not found).")
+                  : T(L"Glisser-déposer entre miniatures adjacentes (24H2+).",
+                      L"Drag and drop between adjacent thumbnails (24H2+)."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
     // Carte Démarrage et alertes : deux lignes.
@@ -1581,6 +1592,14 @@ void Refresh() {
             InvalidateRect(g.reorder, nullptr, TRUE);
             InvalidateRect(g.window, nullptr, FALSE);
         }
+        const bool reorderSupported =
+            QueryThumbnailReorderStatus() == ThumbnailReorderStatus::Supported;
+        if (reorderSupported != g.thumbnailReorderSupported) {
+            g.thumbnailReorderSupported = reorderSupported;
+            EnableWindow(g.reorder, reorderSupported ? TRUE : FALSE);
+            InvalidateRect(g.reorder, nullptr, TRUE);
+            InvalidateRect(g.window, nullptr, FALSE);
+        }
     }
 
     SetButtonText(
@@ -1622,12 +1641,20 @@ void Refresh() {
                           L"Taskbar: auto-shrink (enabled)")
                       : T(L"Barre des tâches : boutons par défaut (désactivé)",
                           L"Taskbar: default buttons (disabled)"));
-    SetButtonText(g.reorder,
-                  g.thumbnailReorderWanted
-                      ? T(L"Miniatures : réordonnancement (activé)",
-                          L"Thumbnails: reordering (enabled)")
-                      : T(L"Miniatures : ordre par défaut (désactivé)",
-                          L"Thumbnails: default order (disabled)"));
+    const auto reorderStatus = QueryThumbnailReorderStatus();
+    SetButtonText(
+        g.reorder,
+        reorderStatus == ThumbnailReorderStatus::UnsupportedOs
+            ? T(L"Miniatures : non pris en charge (Windows 11 24H2+ requis)",
+                L"Thumbnails: not supported (Windows 11 24H2+ required)")
+        : reorderStatus == ThumbnailReorderStatus::UnsupportedSignatures
+            ? T(L"Miniatures : non pris en charge (signatures introuvables)",
+                L"Thumbnails: not supported (signatures not found)")
+        : g.thumbnailReorderWanted
+            ? T(L"Miniatures : réordonnancement (activé)",
+                L"Thumbnails: reordering (enabled)")
+            : T(L"Miniatures : ordre par défaut (désactivé)",
+                L"Thumbnails: default order (disabled)"));
     SetButtonText(g.logClear,
                   T(L"Vider les journaux", L"Clear logs"));
 
@@ -2394,11 +2421,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCompact)), inst,
             nullptr);
         g.thumbnailReorderWanted = ReadDword(L"ThumbnailReorder", 0) != 0;
+        g.thumbnailReorderSupported =
+            QueryThumbnailReorderStatus() == ThumbnailReorderStatus::Supported;
         g.reorder = CreateWindowExW(
             0, L"BUTTON", T(L"Miniatures", L"Thumbnails"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdReorder)), inst,
             nullptr);
+        EnableWindow(g.reorder, g.thumbnailReorderSupported ? TRUE : FALSE);
         g.about = CreateWindowExW(
             0, L"BUTTON", T(L"À propos", L"About"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2687,7 +2717,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd, nullptr, FALSE);
             Refresh();
         } else if (LOWORD(wParam) == kIdReorder &&
-                   HIWORD(wParam) == BN_CLICKED) {
+                   HIWORD(wParam) == BN_CLICKED &&
+                   g.thumbnailReorderSupported) {
             g.thumbnailReorderWanted = !g.thumbnailReorderWanted;
             WriteDword(L"ThumbnailReorder",
                        g.thumbnailReorderWanted ? 1 : 0);

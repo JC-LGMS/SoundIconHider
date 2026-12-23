@@ -59,7 +59,10 @@ patch release tagged `vX.Y.Z`.
   drag and drop a thumbnail onto an **adjacent** thumbnail to swap the two
   applications in the taskbar group (XAML path, **Windows 11 24H2+ only**).
   Applied live without restarting explorer and independent from masking; the
-  chosen order is not kept across an explorer or Windows restart.
+  chosen order is not kept across an explorer or Windows restart. If the
+  Windows version is not supported (24H2+ required) or the hook signatures are
+  not found, `status` and the UI state it explicitly (greyed-out switch) and
+  `reorder on` refuses the setting (code 2).
 - Automatic `SystemTray.dll` and `Taskbar.View.dll` detection by signature (no
   hard-coded RVA or `TimeDateStamp`) and a system notification when masking
   fails (can be disabled, `Notify`).
@@ -127,7 +130,7 @@ feature must keep this GUI/CLI parity:
 | Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
 | Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
 | Adaptive taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shares the space between Start and the notification area by shrinking running application buttons from 180 down to 32 DIP, label hidden below 48 DIP; applied live, active while masking is enabled (`on`) |
-| Thumbnail reordering | `reorder on\|off` | Writes `ThumbnailReorder` (default 0): drag and drop between **adjacent** thumbnails (Windows 11 24H2+ only); applied live, order not kept across an explorer restart |
+| Thumbnail reordering | `reorder on\|off` | Writes `ThumbnailReorder` (default 0): drag and drop between **adjacent** thumbnails (Windows 11 24H2+ only); applied live, order not kept across an explorer restart; if the Windows version or signatures are unsuitable, `status`/the UI state it and `reorder on` returns code 2 |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits, “Check for updates” button and clickable release link when applicable (same panel in the UI) |
@@ -155,8 +158,12 @@ feature must keep this GUI/CLI parity:
   every button update); `compact off` restores the original labels and widths.
   The setting only acts while masking is enabled (`on`).
 - `reorder on` allows reordering taskbar thumbnails by drag and drop in the
-  XAML list (Windows 11 24H2+; on an older version the payload logs the missing
-  signatures and the setting has no effect). Only dropping onto an adjacent
+  XAML list (Windows 11 24H2+ only). If the Windows version is older or the
+  hook signatures are not found in `Taskbar.dll`/`Taskbar.View.dll`, the
+  command refuses the setting (code 2, explicit message) and `status` as well
+  as the UI show “not supported” (`ThumbnailReorderSupport=2` written by the
+  payload, greyed-out switch and explanatory subtitle). Otherwise only dropping
+  onto an adjacent
   thumbnail is handled: the dragged thumbnail and its neighbour swap places in
   the task group and the taskbar buttons are reordered accordingly. The change
   is read live by the payload without restarting explorer; the order is not
@@ -190,8 +197,8 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
 - `HKCU\Software\TraySlim`: `Enabled`, `HideIcons`, `Notify`,
-  `TaskbarCompact`, `ThumbnailReorder`, `Log`, `HookPid`, `HookEarly`,
-  `HookUnsupported`, `AppliedPid`, `Kick`,
+  `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport`, `Log`,
+  `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
 
@@ -396,10 +403,12 @@ Known limitations:
   (multi-monitor) taskbars were not tested.
 - Thumbnail reordering targets the Windows 11 24H2+ XAML path only (no Win10
   path or `TaskListThumbnailWnd`): only **adjacent** thumbnails can be swapped
-  and the order is not kept across an explorer or Windows restart. A missing or
-  ambiguous signature in `Taskbar.dll`/`Taskbar.View.dll` does not prevent icon
-  masking; reordering then stays inactive and the log reports it. Secondary
-  (multi-monitor) taskbars were not tested.
+  and the order is not kept across an explorer or Windows restart. A Windows
+  version older than 24H2 or a missing/ambiguous signature in
+  `Taskbar.dll`/`Taskbar.View.dll` does not prevent icon masking; reordering is
+  then reported as not supported (`status`, UI with greyed-out switch,
+  `ThumbnailReorderSupport=2` and log). Secondary (multi-monitor) taskbars were
+  not tested.
 - Network/Battery identification relies on the Segoe Fluent glyphs listed by
   the Windhawk mod; an unknown glyph on an icon already hidden by the payload
   stays hidden while `Enabled=1` and is restored on `off`.

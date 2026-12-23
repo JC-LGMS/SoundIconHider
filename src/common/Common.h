@@ -24,6 +24,29 @@ constexpr const wchar_t* kLogFileNames[] = {L"agent.log", L"payload.log",
                                              L"agent.log.old",
                                              L"payload.log.old"};
 
+// Réordonnancement des miniatures : voie XAML Windows 11 24H2+ uniquement.
+inline bool IsWindows11_24H2OrGreater() {
+    using RtlGetVersion_t = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+    static const bool supported = []() {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto rtlGetVersion =
+            ntdll ? reinterpret_cast<RtlGetVersion_t>(
+                        GetProcAddress(ntdll, "RtlGetVersion"))
+                  : nullptr;
+        RTL_OSVERSIONINFOW info{};
+        info.dwOSVersionInfoSize = sizeof(info);
+        return rtlGetVersion && rtlGetVersion(&info) == 0 &&
+               info.dwMajorVersion == 10 && info.dwBuildNumber >= 26100;
+    }();
+    return supported;
+}
+
+enum class ThumbnailReorderStatus {
+    Supported,
+    UnsupportedOs,
+    UnsupportedSignatures,
+};
+
 inline DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
     DWORD value = defaultValue;
     DWORD size = sizeof(value);
@@ -38,6 +61,18 @@ inline DWORD ReadDword(const wchar_t* name, DWORD defaultValue = 0) {
 inline bool WriteDword(const wchar_t* name, DWORD value) {
     return RegSetKeyValueW(HKEY_CURRENT_USER, kRegSubKey, name, REG_DWORD,
                            &value, sizeof(value)) == ERROR_SUCCESS;
+}
+
+// Valeur registre ThumbnailReorderSupport = 2 : hooks introuvables dans cette
+// version de Windows (écrite par le payload).
+inline ThumbnailReorderStatus QueryThumbnailReorderStatus() {
+    if (!IsWindows11_24H2OrGreater()) {
+        return ThumbnailReorderStatus::UnsupportedOs;
+    }
+    if (ReadDword(L"ThumbnailReorderSupport", 0) == 2) {
+        return ThumbnailReorderStatus::UnsupportedSignatures;
+    }
+    return ThumbnailReorderStatus::Supported;
 }
 
 inline std::wstring EnvPath(const wchar_t* variable, const wchar_t* suffix) {

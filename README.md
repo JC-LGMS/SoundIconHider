@@ -62,7 +62,10 @@ patch suivante taguée `vX.Y.Z`.
   **adjacente** pour inverser leurs deux applications dans le groupe de la
   barre des tâches (voie XAML, **Windows 11 24H2+ uniquement**). Appliqué à
   chaud sans redémarrer explorer et indépendant du masquage ; l'ordre choisi
-  n'est pas conservé au redémarrage d'explorer ni de Windows.
+  n'est pas conservé au redémarrage d'explorer ni de Windows. Si la version de
+  Windows n'est pas prise en charge (24H2+ requis) ou si les signatures des
+  hooks sont introuvables, `status` et l'interface l'indiquent explicitement
+  (interrupteur grisé) et `reorder on` refuse le réglage (code 2).
 - Détection automatique de `SystemTray.dll` et `Taskbar.View.dll` par
   signature (plus de RVA ni de `TimeDateStamp` figés) et notification système
   en cas d'échec du masquage (désactivable, `Notify`).
@@ -133,7 +136,7 @@ GUI/CLI :
 | Dossier / vidage des journaux | `log path\|open\|clear [--yes]` | Affiche le dossier, l'ouvre, ou supprime `agent.log`, `payload.log` et les `.old` (confirmation `--yes` obligatoire) |
 | Notification d'échec | `notify on\|off` | Écrit `Notify` (défaut 1) ; bulle système si le masquage échoue après les tentatives de l'agent |
 | Barre des tâches adaptative | `compact on\|off` | Écrit `TaskbarCompact` (défaut 0) : répartit l'espace entre Démarrer et la zone de notification en réduisant les boutons des applications en cours de 180 à 32 DIP, libellé masqué sous 48 DIP ; appliqué à chaud, actif quand le masquage est activé (`on`) |
-| Réordonnancement des miniatures | `reorder on\|off` | Écrit `ThumbnailReorder` (défaut 0) : glisser-déposer entre miniatures **adjacentes** (Windows 11 24H2+ uniquement) ; appliqué à chaud, ordre non conservé au redémarrage d'explorer |
+| Réordonnancement des miniatures | `reorder on\|off` | Écrit `ThumbnailReorder` (défaut 0) : glisser-déposer entre miniatures **adjacentes** (Windows 11 24H2+ uniquement) ; appliqué à chaud, ordre non conservé au redémarrage d'explorer ; si la version de Windows ou les signatures ne conviennent pas, `status`/l'interface l'indiquent et `reorder on` renvoie le code 2 |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements, bouton « Vérifier les mises à jour » et lien cliquable vers la release le cas échéant (même panneau dans l'interface) |
@@ -162,9 +165,13 @@ GUI/CLI :
   largeurs d'origine. Le réglage n'agit que lorsque le masquage est activé
   (`on`).
 - `reorder on` autorise le réordonnancement des miniatures de la barre des
-  tâches par glisser-déposer dans la liste XAML (Windows 11 24H2+ ; sur une
-  version antérieure, le payload journalise l'absence des signatures et le
-  réglage reste sans effet). Seul le dépôt sur une miniature adjacente est
+  tâches par glisser-déposer dans la liste XAML (Windows 11 24H2+ uniquement).
+  Si la version de Windows est antérieure ou si les signatures des hooks sont
+  introuvables dans `Taskbar.dll`/`Taskbar.View.dll`, la commande refuse le
+  réglage (code 2, message explicite) et `status` ainsi que l'interface
+  affichent « non pris en charge » (valeur `ThumbnailReorderSupport=2` écrite
+  par le payload, interrupteur grisé et sous-titre explicatif). Sinon, seul le
+  dépôt sur une miniature adjacente est
   pris en compte : la miniature glissée et sa voisine échangent leur place
   dans le groupe de tâches et les boutons de la barre des tâches sont
   réordonnés en conséquence. Le changement est lu à chaud par le payload sans
@@ -201,8 +208,8 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
 - `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`, `Notify`,
-  `TaskbarCompact`, `ThumbnailReorder`, `Log`, `HookPid`, `HookEarly`,
-  `HookUnsupported`, `AppliedPid`, `Kick`,
+  `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport`, `Log`,
+  `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
 
@@ -417,9 +424,11 @@ Limites connues :
 - Le réordonnancement des miniatures cible la voie XAML de Windows 11 24H2+
   uniquement (pas de voie Win10 ni `TaskListThumbnailWnd`) : seules les
   miniatures **adjacentes** peuvent être échangées et l'ordre n'est pas
-  conservé au redémarrage d'explorer ou de Windows. Une signature absente ou
-  ambiguë dans `Taskbar.dll`/`Taskbar.View.dll` n'empêche pas le masquage des
-  icônes ; le réordonnancement reste alors inactif et le journal le signale.
+  conservé au redémarrage d'explorer ou de Windows. Une version de Windows
+  antérieure à 24H2 ou une signature absente/ambiguë dans
+  `Taskbar.dll`/`Taskbar.View.dll` n'empêche pas le masquage des icônes ; le
+  réordonnancement est alors signalé comme non pris en charge (`status`,
+  interface avec interrupteur grisé, `ThumbnailReorderSupport=2` et journal).
   La barre secondaire (multi-écrans) n'a pas été testée.
 - L'identification Réseau/Batterie repose sur les glyphes Segoe Fluent listés
   par le mod Windhawk ; un glyphe inconnu d'une icône déjà masquée par le

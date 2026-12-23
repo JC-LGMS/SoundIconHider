@@ -45,29 +45,31 @@ Toutes les dates sont au format AAAA-MM-JJ.
   XAML (`Taskbar.dll` 10.0.10011.16384, `Taskbar.View.dll` 2610.27000.0,
   `comctl32!DPA_GetPtr`) ; miniatures adjacentes uniquement, ordre non conservé
   au redémarrage d'explorer ou de Windows, barres verticale/secondaire non
-  testées ; une signature absente ou ambiguë laisse le réordonnancement inactif
-  sans empêcher le masquage.
+  testées ; une version antérieure à 24H2 ou une signature absente/ambiguë
+  n'empêche pas le masquage mais est signalée comme non prise en charge dans
+  `status`, l'interface (interrupteur grisé) et le journal
+  (`ThumbnailReorderSupport=2`).
 
 ## 2026-12-23 - Version 1.4.5 : réordonnancement des miniatures de la barre des tâches
 
 ### ⚠️ Erreurs et problèmes
 
-- ⚠️ **Windows 11 24H2+ uniquement** : la fonctionnalité cible la voie XAML de la barre des tâches (hooks dans `Taskbar.dll`, `Taskbar.View.dll` et `comctl32!DPA_GetPtr`) ; ni Windows 10 ni l'ancienne barre des tâches ne sont pris en charge. Sur une version non prise en charge, le réordonnancement reste sans effet (journalisé).
+- ⚠️ **Windows 11 24H2+ uniquement** : la fonctionnalité cible la voie XAML de la barre des tâches (hooks dans `Taskbar.dll`, `Taskbar.View.dll` et `comctl32!DPA_GetPtr`) ; ni Windows 10 ni l'ancienne barre des tâches ne sont pris en charge. Sur une version non prise en charge, les hooks ne sont pas installés, `status` et l'interface l'indiquent explicitement (interrupteur grisé et sous-titre « non pris en charge »), `reorder on` refuse le réglage (code 2) et le journal le note.
 - ⚠️ **Miniatures adjacentes uniquement** : seul le dépôt d'une miniature sur l'une de ses deux voisines échange les applications ; un dépôt plus loin est ignoré ; l'ordre choisi n'est pas conservé au redémarrage d'explorer ou de Windows.
-- ⚠️ **Dépendance de version** : signatures d'octets uniques dans `Taskbar.dll` 10.0.10011.16384 et `Taskbar.View.dll` 2610.27000.0 ; une mise à jour de Windows peut nécessiter leur mise à jour. Une signature absente ou ambiguë n'empêche pas le masquage des icônes ; le réordonnancement reste inactif et le journal le signale.
+- ⚠️ **Dépendance de version** : signatures d'octets uniques dans `Taskbar.dll` 10.0.10011.16384 et `Taskbar.View.dll` 2610.27000.0 ; une mise à jour de Windows peut nécessiter leur mise à jour. Une signature absente ou ambiguë n'empêche pas le masquage des icônes ; le réordonnancement est alors signalé comme non pris en charge (`status`, interface, `ThumbnailReorderSupport=2` et journal).
 - ⚠️ **Non testé** : barre des tâches verticale ou secondaire (multi-écrans), redémarrage complet de Windows, autre compte utilisateur.
 
 ### Nouveautés
 
 - **Réordonnancement des miniatures de la barre des tâches** (`reorder on|off`, `ThumbnailReorder`, interrupteur « Miniatures de la barre des tâches » dans la carte Masquage) : glisser-déposer d'une miniature sur une miniature adjacente dans la liste XAML (Windows 11 24H2+) pour échanger les deux applications dans le groupe et réordonner les boutons de la barre des tâches. Appliqué à chaud sans redémarrer explorer, indépendant du masquage ; ordre non conservé au redémarrage. Adapté du mod Windhawk « Taskbar Thumbnail Reorder » de m417z (GPL-3.0, attribution conservée).
 - **Hooks** : `TaskItemThumbnail` (constructeur), `TaskGroup::Thumbnails`, `TaskItemFilter::IsTaskAllowed`, `CTaskListWnd::HandleExtendedUIClick`/`TaskInclusionChanged`, `CTaskListWnd::_GetTBGroupFromGroup`, `CTaskBtnGroup::GetGroupType`/`IndexOfTaskItem`, `CTaskGroup::GetNumItems`, vecteur `Size`/`GetAt` dans `Taskbar.dll` ; `DPA_GetPtr`/`DPA_DeletePtr`/`DPA_InsertPtr` dans `comctl32.dll` ; `HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`, `FlyoutFrame::UpdateFlyoutPosition` dans `Taskbar.View.dll`. Accès WinUI 2 par appels COM bruts (`IItemsRepeater`, `IItemsSourceView`), sans projection C++/WinRT.
-- **Interface et CLI** : quatrième ligne et interrupteur dans la carte Masquage (fenêtre agrandie : hauteur minimale 866 DIP, hauteur par défaut 916 DIP), commande `reorder on|off`, ligne « Miniatures » dans `status`, aide `help` ; synchronisation à chaud avec le payload via `ThumbnailReorder`.
+- **Interface et CLI** : quatrième ligne et interrupteur dans la carte Masquage (fenêtre agrandie : hauteur minimale 866 DIP, hauteur par défaut 916 DIP), commande `reorder on|off` (refus avec code 2 si non pris en charge), ligne « Miniatures » dans `status` affichant « non pris en charge » lorsque la version de Windows ou les signatures ne conviennent pas, aide `help` ; synchronisation à chaud avec le payload via `ThumbnailReorder`. Le payload vérifie la version de Windows (`RtlGetVersion`, build 26100 minimum), n'installe pas les hooks hors 24H2+, écrit `ThumbnailReorderSupport` (0 en attente, 1 hooks installés, 2 non pris en charge) et l'interface grise l'interrupteur avec un sous-titre explicatif.
 - **Documentation** : README FR/EN (fonctionnalité, parité GUI/CLI, compatibilité, limites, crédits/licence) et CHANGELOG FR/EN ; `tools\smoke_test.ps1` étendu (sauvegarde/restauration de `ThumbnailReorder`).
 
 ### Tests
 
 - `build.cmd` OK ; `test_log_classifier` (33 cas), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cas), `smoke_test.ps1` (53 vérifications) OK.
-- Test réel sur Windows 11 : payload reconstruit chargé dans un nouvel explorer, hooks journalisés installés dans `Taskbar.dll`, `Taskbar.View.dll` et `comctl32!DPA_GetPtr` ; `reorder on` puis glisser-déposer de la 1re miniature Outlook sur la 2e : les boutons de la barre des tâches ont échangé leur ordre, puis glisser inverse pour restaurer l'ordre ; `reorder off` et bascule par l'interrupteur GUI vérifiés (`ThumbnailReorder -> 0/1` dans le journal) ; état initial restauré (registre, agent et interface installés, explorer redémarré, ordre Outlook d'origine).
+- Test réel sur Windows 11 : payload reconstruit chargé dans un nouvel explorer, hooks journalisés installés dans `Taskbar.dll`, `Taskbar.View.dll` et `comctl32!DPA_GetPtr` ; `reorder on` puis glisser-déposer de la 1re miniature Outlook sur la 2e : les boutons de la barre des tâches ont échangé leur ordre, puis glisser inverse pour restaurer l'ordre ; `reorder off` et bascule par l'interrupteur GUI vérifiés (`ThumbnailReorder -> 0/1` dans le journal) ; indication « non pris en charge » vérifiée en forçant `ThumbnailReorderSupport=2` (`status`, `reorder on` code 2, interrupteur grisé) puis en restaurant la valeur du payload ; état initial restauré (registre, agent et interface installés, explorer redémarré, ordre Outlook d'origine).
 
 ## 2026-12-23 - Version 1.4.4 : panneau À propos utilisable au clavier
 

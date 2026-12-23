@@ -754,11 +754,20 @@ int CmdStatus() {
                 ? T(L"réduction auto jusqu'aux icônes",
                     L"auto-shrink down to icons")
                 : T(L"boutons par défaut", L"default buttons"));
-    wprintf(T(L"Miniatures     : %s\n", L"Thumbnails     : %s\n"),
-            ReadDword(L"ThumbnailReorder", 0)
-                ? T(L"réordonnancement par glisser-déposer (24H2+, adjacentes)",
-                    L"drag-and-drop reordering (24H2+, adjacent)")
-                : T(L"ordre par défaut", L"default order"));
+    const auto reorderStatus = trayslim::QueryThumbnailReorderStatus();
+    const wchar_t* reorderText =
+        reorderStatus == trayslim::ThumbnailReorderStatus::UnsupportedOs
+            ? T(L"non pris en charge (Windows 11 24H2+ requis)",
+                L"not supported (Windows 11 24H2+ required)")
+        : reorderStatus ==
+                  trayslim::ThumbnailReorderStatus::UnsupportedSignatures
+            ? T(L"non pris en charge par cette version de Windows (signatures des hooks introuvables)",
+                L"not supported by this Windows version (hook signatures not found)")
+        : ReadDword(L"ThumbnailReorder", 0)
+            ? T(L"réordonnancement par glisser-déposer (adjacentes)",
+                L"drag-and-drop reordering (adjacent)")
+            : T(L"ordre par défaut", L"default order");
+    wprintf(T(L"Miniatures     : %s\n", L"Thumbnails     : %s\n"), reorderText);
     const DWORD theme = ReadDword(L"GuiTheme", 0);
     const wchar_t* themeText =
         theme == 1   ? T(L"clair (choix manuel)", L"light (manual)")
@@ -852,6 +861,19 @@ int CmdCompact(bool enable) {
 }
 
 int CmdReorder(bool enable) {
+    if (enable) {
+        const auto status = trayslim::QueryThumbnailReorderStatus();
+        if (status != trayslim::ThumbnailReorderStatus::Supported) {
+            wprintf(T(L"Non pris en charge : %s ; réglage ThumbnailReorder inchangé.\n",
+                      L"Not supported: %s; ThumbnailReorder setting unchanged.\n"),
+                    status == trayslim::ThumbnailReorderStatus::UnsupportedOs
+                        ? T(L"Windows 11 24H2+ requis",
+                            L"Windows 11 24H2+ required")
+                        : T(L"signatures des hooks introuvables dans cette version de Windows",
+                            L"hook signatures not found in this Windows version"));
+            return 2;
+        }
+    }
     if (!WriteDword(L"ThumbnailReorder", enable ? 1 : 0)) {
         wprintf(T(L"Impossible d'écrire le réglage ThumbnailReorder.\n",
                   L"Unable to write the ThumbnailReorder setting.\n"));

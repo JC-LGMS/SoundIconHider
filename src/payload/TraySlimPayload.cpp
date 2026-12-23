@@ -208,6 +208,8 @@ DWORD g_pendingHookPid = 0;
 DWORD g_pendingHookEarly = 0;
 bool g_pendingUnsupported = false;
 DWORD g_pendingUnsupportedPid = 0;
+bool g_pendingReorderSupport = false;
+DWORD g_pendingReorderSupportValue = 0;
 std::vector<std::wstring> g_pendingLogs;
 
 void QueueLog(const wchar_t* fmt, ...) {
@@ -235,12 +237,20 @@ void QueueHookUnsupported(DWORD pid) {
     g_pendingUnsupportedPid = pid;
 }
 
+void QueueReorderSupport(DWORD value) {
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    g_pendingReorderSupport = true;
+    g_pendingReorderSupportValue = value;
+}
+
 void FlushPendingHook() {
     bool hasStatus = false;
     DWORD pid = 0;
     DWORD early = 0;
     bool hasUnsupported = false;
     DWORD unsupportedPid = 0;
+    bool hasReorderSupport = false;
+    DWORD reorderSupport = 0;
     std::vector<std::wstring> logs;
     {
         std::lock_guard<std::mutex> lock(g_pendingMutex);
@@ -255,6 +265,11 @@ void FlushPendingHook() {
             unsupportedPid = g_pendingUnsupportedPid;
             g_pendingUnsupported = false;
         }
+        if (g_pendingReorderSupport) {
+            hasReorderSupport = true;
+            reorderSupport = g_pendingReorderSupportValue;
+            g_pendingReorderSupport = false;
+        }
         logs.swap(g_pendingLogs);
     }
     if (hasStatus) {
@@ -263,6 +278,9 @@ void FlushPendingHook() {
     }
     if (hasUnsupported) {
         WriteRegDword(L"HookUnsupported", unsupportedPid);
+    }
+    if (hasReorderSupport) {
+        WriteRegDword(L"ThumbnailReorderSupport", reorderSupport);
     }
     for (const auto& line : logs) {
         Log(L"%s", line.c_str());
@@ -1596,6 +1614,26 @@ std::mutex g_comctlHooksMutex;
 std::atomic<bool> g_taskbarViewReorderHooksDone{false};
 std::atomic<bool> g_taskbarViewReorderHooksReady{false};
 std::mutex g_taskbarViewReorderMutex;
+std::atomic<bool> g_reorderSupportFailed{false};
+
+// ThumbnailReorderSupport : 0 = en attente, 1 = hooks installés,
+// 2 = non pris en charge (version de Windows ou signatures).
+void MarkThumbnailReorderUnsupported() {
+    g_reorderSupportFailed.store(true);
+    QueueReorderSupport(2);
+}
+
+void RefreshThumbnailReorderSupport() {
+    if (!trayslim::IsWindows11_24H2OrGreater() ||
+        g_reorderSupportFailed.load()) {
+        QueueReorderSupport(2);
+        return;
+    }
+    if (g_taskbarDllHooksReady.load() &&
+        g_taskbarViewReorderHooksReady.load() && g_comctlHooksReady.load()) {
+        QueueReorderSupport(1);
+    }
+}
 
 // Capture du DPA courant manipulé par CTaskBtnGroup::IndexOfTaskItem
 // (thread UI uniquement, via le hook comctl32!DPA_GetPtr).
@@ -2353,6 +2391,9 @@ int WINAPI TaskItemThumbnailListOnPointerMovedHook(void* pThis, void* pArgs) {
 }
 
 void HookComctl32(HMODULE module) {
+    if (!trayslim::IsWindows11_24H2OrGreater()) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(g_comctlHooksMutex);
     if (g_comctlHooksDone.load()) {
         return;
@@ -2366,18 +2407,21 @@ void HookComctl32(HMODULE module) {
     if (!dpaGetPtr || !g_dpaDeletePtr || !g_dpaInsertPtr) {
         QueueLog(T(L"Exports DPA introuvables dans comctl32.dll",
                    L"DPA exports not found in comctl32.dll"));
+        MarkThumbnailReorderUnsupported();
         return;
     }
     if (!InstallReorderHook(reinterpret_cast<BYTE*>(dpaGetPtr),
                             reinterpret_cast<LPVOID>(&DpaGetPtrHook),
                             reinterpret_cast<LPVOID*>(&g_dpaGetPtrOriginal),
                             L"comctl32!DPA_GetPtr")) {
+        MarkThumbnailReorderUnsupported();
         return;
     }
     g_comctlHooksDone.store(true);
     g_comctlHooksReady.store(true);
     QueueLog(T(L"Hook comctl32!DPA_GetPtr installé (%p)", L"Hook comctl32!DPA_GetPtr installed (%p)"),
              dpaGetPtr);
+    RefreshThumbnailReorderSupport();
 }
 
 // Localise la vftable contenant `function` au slot `slot` en scannant les
@@ -2427,6 +2471,9 @@ BYTE* FindVtableForFunction(HMODULE module, BYTE* function, DWORD slot) {
 }
 
 void HookTaskbarDll(HMODULE module, bool) {
+    if (!trayslim::IsWindows11_24H2OrGreater()) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(g_taskbarDllHooksMutex);
     if (g_taskbarDllHooksDone.load()) {
         return;
@@ -2454,12 +2501,14 @@ void HookTaskbarDll(HMODULE module, bool) {
                    L"Reorder signatures not found or ambiguous in Taskbar.dll (ctor=%d thumbs=%d getNum=%d getTBGroup=%d groupType=%d index=%d inclusion=%d isAllowed=%d click=%d size=%d getAt=%d)"),
                  mCtor, mThumbs, mGetNum, mGetTBGroup, mGetGroupType, mIndex,
                  mInclusion, mIsAllowed, mClick, mSize, mGetAt);
+        MarkThumbnailReorderUnsupported();
         return;
     }
     BYTE* taskListUiVtable = FindVtableForFunction(module, inclusion, 14);
     if (!taskListUiVtable) {
         QueueLog(T(L"Vtable ITaskListUI introuvable dans Taskbar.dll",
                    L"ITaskListUI vtable not found in Taskbar.dll"));
+        MarkThumbnailReorderUnsupported();
         return;
     }
     g_taskListUiVtable = taskListUiVtable;
@@ -2499,15 +2548,20 @@ void HookTaskbarDll(HMODULE module, bool) {
     if (!ok) {
         QueueLog(T(L"Hooks de réordonnancement Taskbar.dll incomplets",
                    L"Taskbar.dll reorder hooks incomplete"));
+        MarkThumbnailReorderUnsupported();
         return;
     }
     g_taskbarDllHooksReady.store(true);
     QueueLog(T(L"Hooks réordonnancement installés dans Taskbar.dll (%p, vtable=%p)",
                L"Reorder hooks installed in Taskbar.dll (%p, vtable=%p)"),
              module, taskListUiVtable);
+    RefreshThumbnailReorderSupport();
 }
 
 void HookTaskbarViewReorder(HMODULE module) {
+    if (!trayslim::IsWindows11_24H2OrGreater()) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(g_taskbarViewReorderMutex);
     if (g_taskbarViewReorderHooksDone.load()) {
         return;
@@ -2524,6 +2578,7 @@ void HookTaskbarViewReorder(HMODULE module) {
         QueueLog(T(L"Signatures de réordonnancement introuvables ou ambiguës dans Taskbar.View.dll (%d, %d, %d)",
                    L"Reorder signatures not found or ambiguous in Taskbar.View.dll (%d, %d, %d)"),
                  mTargetKey, mPointer, mFlyout);
+        MarkThumbnailReorderUnsupported();
         return;
     }
     g_hasThumbnailAnimations = QueryThumbnailAnimationsFeature();
@@ -2549,12 +2604,14 @@ void HookTaskbarViewReorder(HMODULE module) {
     if (!ok) {
         QueueLog(T(L"Hooks de réordonnancement Taskbar.View.dll incomplets",
                    L"Taskbar.View.dll reorder hooks incomplete"));
+        MarkThumbnailReorderUnsupported();
         return;
     }
     g_taskbarViewReorderHooksReady.store(true);
     QueueLog(T(L"Hooks réordonnancement installés dans Taskbar.View.dll (%p, animations=%d)",
                L"Reorder hooks installed in Taskbar.View.dll (%p, animations=%d)"),
              module, g_hasThumbnailAnimations ? 1 : 0);
+    RefreshThumbnailReorderSupport();
 }
 
 void HookTaskbarView(HMODULE module, bool early) {
@@ -2705,9 +2762,14 @@ DWORD WINAPI InitThread(LPVOID) {
     g_taskbarCompact.store(ReadRegDword(L"TaskbarCompact", 0));
     const DWORD thumbnailReorder = ReadRegDword(L"ThumbnailReorder", 0);
     g_thumbnailReorder.store(thumbnailReorder != 0);
+    const bool reorderOsSupported = trayslim::IsWindows11_24H2OrGreater();
     Log(L"Init (enabled=%d, icons=%lu, taskbarCompact=%lu, thumbnailReorder=%lu)",
         g_enabled.load() ? 1 : 0, g_hideIcons.load(),
         g_taskbarCompact.load(), thumbnailReorder);
+    if (!reorderOsSupported) {
+        Log(T(L"Réordonnancement des miniatures non pris en charge sur cette version de Windows (Windows 11 24H2+ requis)",
+              L"Thumbnail reordering not supported on this Windows version (Windows 11 24H2+ required)"));
+    }
 
     // Si SystemTray.dll est déjà chargé, les icônes existent peut-être déjà :
     // le hook sera posé trop tard pour elles (l'agent s'en aperçoit via
@@ -2715,6 +2777,7 @@ DWORD WINAPI InitThread(LPVOID) {
     WriteRegDword(L"HookPid", 0);
     WriteRegDword(L"HookEarly", 0);
     WriteRegDword(L"HookUnsupported", 0);
+    WriteRegDword(L"ThumbnailReorderSupport", reorderOsSupported ? 0 : 2);
 
     MH_STATUS status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {
@@ -2740,16 +2803,22 @@ DWORD WINAPI InitThread(LPVOID) {
     if (HMODULE module = GetModuleHandleW(kTargetModule)) {
         HookSystemTray(module, false);
     }
-    HMODULE taskbarDll = GetModuleHandleW(kTaskbarDllModule);
-    if (!taskbarDll) {
-        taskbarDll = LoadLibraryExW(kTaskbarDllModule, nullptr,
-                                   LOAD_LIBRARY_SEARCH_SYSTEM32);
-    }
-    if (taskbarDll) {
-        HookTaskbarDll(taskbarDll, false);
-    }
-    if (HMODULE comctl = GetModuleHandleW(kComctlModule)) {
-        HookComctl32(comctl);
+    if (reorderOsSupported) {
+        HMODULE taskbarDll = GetModuleHandleW(kTaskbarDllModule);
+        if (!taskbarDll) {
+            taskbarDll = LoadLibraryExW(kTaskbarDllModule, nullptr,
+                                       LOAD_LIBRARY_SEARCH_SYSTEM32);
+        }
+        if (taskbarDll) {
+            HookTaskbarDll(taskbarDll, false);
+        } else {
+            QueueLog(T(L"Taskbar.dll introuvable : réordonnancement des miniatures non pris en charge",
+                       L"Taskbar.dll not found: thumbnail reordering not supported"));
+            MarkThumbnailReorderUnsupported();
+        }
+        if (HMODULE comctl = GetModuleHandleW(kComctlModule)) {
+            HookComctl32(comctl);
+        }
     }
 
     HANDLE thread = CreateThread(nullptr, 0, SettingsWatcherThread, nullptr, 0, nullptr);
