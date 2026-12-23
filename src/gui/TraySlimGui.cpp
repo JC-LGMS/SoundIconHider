@@ -54,10 +54,8 @@ using trayslim::InstallDir;
 using trayslim::LogDir;
 using trayslim::FindTrayPid;
 using trayslim::ClearLogFiles;
-using trayslim::FormatIconList;
 constexpr wchar_t kWindowClass[] = L"TraySlimGuiWindow";
 constexpr UINT_PTR kTimerId = 1;
-constexpr int kIdToggle = 101;
 constexpr int kIdAutostart = 102;
 constexpr int kIdLogAgent = 103;
 constexpr int kIdLogPayload = 104;
@@ -73,14 +71,13 @@ constexpr int kIdIconBattery = 113;
 constexpr int kIdAbout = 114;
 constexpr int kIdInstall = 115;
 constexpr int kIdLogClear = 116;
-constexpr int kIdNotify = 117;
 constexpr int kIdInstallHelp = 118;
 constexpr int kIdCompact = 119;
 constexpr int kIdReorder = 120;
 constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/TraySlim";
 constexpr wchar_t kAboutClass[] = L"TraySlimAbout";
 constexpr size_t kMaxLogLines = 250;
-constexpr int kWindowWidth = 480;
+constexpr int kWindowWidth = 600;
 constexpr int kMinHeight = 866;
 constexpr int kDefaultHeight = 916;
 
@@ -131,7 +128,6 @@ struct StatusInfo {
 
 struct App {
     HWND window = nullptr;
-    HWND toggle = nullptr;
     HWND autostart = nullptr;
     HWND themeAuto = nullptr;
     HWND themeLight = nullptr;
@@ -142,7 +138,6 @@ struct App {
     HWND iconVolume = nullptr;
     HWND iconNetwork = nullptr;
     HWND iconBattery = nullptr;
-    HWND notify = nullptr;
     HWND compact = nullptr;
     HWND reorder = nullptr;
     HWND about = nullptr;
@@ -172,9 +167,7 @@ struct App {
     bool langReady = false;
     HANDLE child = nullptr;
     int dpi = 96;
-    bool enabled = false;
     bool autostartWanted = false;
-    bool notifyWanted = true;
     bool taskbarCompactWanted = false;
     bool thumbnailReorderWanted = false;
     bool thumbnailReorderSupported = false;
@@ -249,7 +242,6 @@ struct LayoutRects {
     RECT appearance{};
     RECT status{};
     RECT logs{};
-    RECT toggleButton{};
     RECT autoButton{};
     RECT themeAutoButton{};
     RECT themeLightButton{};
@@ -260,7 +252,6 @@ struct LayoutRects {
     RECT iconVolumeButton{};
     RECT iconNetworkButton{};
     RECT iconBatteryButton{};
-    RECT notifyButton{};
     RECT compactButton{};
     RECT reorderButton{};
     RECT aboutButton{};
@@ -1113,19 +1104,19 @@ void DrawLabel(HDC dc, const std::wstring& text, const RECT& rect, HFONT font,
 LayoutRects ComputeLayout(int width, int height) {
     LayoutRects layout;
     const int margin = Px(10);
-    const int gap = Px(5);
+    const int gap = Px(12);
     const int cardW = width - 2 * margin;
     int y = margin;
 
     const int optionRowH = Px(56);
-    // Carte Masquage : activation + choix des icônes + réduction de la barre
-    // des tâches + réordonnancement des miniatures.
+    // Carte Masquage : choix des icônes + réduction de la barre des tâches +
+    // réordonnancement des miniatures.
     const int mainRowH = Px(74);
     layout.main = {margin, y, margin + cardW,
-                   y + 2 * mainRowH + 2 * optionRowH};
+                   y + mainRowH + 2 * optionRowH};
     y = layout.main.bottom + gap;
-    // Carte Démarrage et alertes : démarrage Windows + notification d'échec.
-    layout.startup = {margin, y, margin + cardW, y + 2 * optionRowH};
+    // Carte Démarrage : démarrage avec Windows.
+    layout.startup = {margin, y, margin + cardW, y + optionRowH};
     y = layout.startup.bottom + gap;
     // Carte Apparence : thème + langue.
     layout.appearance = {margin, y, margin + cardW, y + 2 * optionRowH};
@@ -1148,34 +1139,22 @@ LayoutRects ComputeLayout(int width, int height) {
 
     const int buttonW = Px(48);
     const int buttonH = Px(32);
-    layout.toggleButton = {
-        layout.main.right - Px(10) - buttonW,
-        layout.main.top + (mainRowH - buttonH) / 2,
-        layout.main.right - Px(10),
-        layout.main.top + (mainRowH - buttonH) / 2 + buttonH};
     layout.autoButton = {
         layout.startup.right - Px(10) - buttonW,
         layout.startup.top + (optionRowH - buttonH) / 2,
         layout.startup.right - Px(10),
         layout.startup.top + (optionRowH - buttonH) / 2 + buttonH};
-    layout.notifyButton = {
-        layout.startup.right - Px(10) - buttonW,
-        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2,
-        layout.startup.right - Px(10),
-        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2 +
-            buttonH};
     layout.compactButton = {
         layout.main.right - Px(10) - buttonW,
-        layout.main.top + 2 * mainRowH + (optionRowH - buttonH) / 2,
+        layout.main.top + mainRowH + (optionRowH - buttonH) / 2,
         layout.main.right - Px(10),
-        layout.main.top + 2 * mainRowH + (optionRowH - buttonH) / 2 +
-            buttonH};
+        layout.main.top + mainRowH + (optionRowH - buttonH) / 2 + buttonH};
     layout.reorderButton = {
         layout.main.right - Px(10) - buttonW,
-        layout.main.top + 2 * mainRowH + optionRowH +
+        layout.main.top + mainRowH + optionRowH +
             (optionRowH - buttonH) / 2,
         layout.main.right - Px(10),
-        layout.main.top + 2 * mainRowH + optionRowH +
+        layout.main.top + mainRowH + optionRowH +
             (optionRowH - buttonH) / 2 + buttonH};
 
     const int segW = Px(56);
@@ -1213,8 +1192,8 @@ LayoutRects ComputeLayout(int width, int height) {
     const int iconSegGap = Px(4);
     const int iconSegTotal = 3 * iconSegW + 2 * iconSegGap;
     const int iconSegLeft = layout.main.right - Px(10) - iconSegTotal;
-    const int iconRowTop = layout.main.top + mainRowH;
-    const int iconSegTop = iconRowTop + (mainRowH - iconSegH) / 2;
+    // Boutons alignés sur la ligne de sous-titre de la première ligne.
+    const int iconSegTop = layout.main.top + Px(37);
     layout.iconVolumeButton = {iconSegLeft, iconSegTop,
                                iconSegLeft + iconSegW, iconSegTop + iconSegH};
     layout.iconNetworkButton = {iconSegLeft + iconSegW + iconSegGap, iconSegTop,
@@ -1279,55 +1258,38 @@ void PaintWindow(HWND hwnd) {
         DrawCard(graphics, layout.logs);
     }
     DrawCardSeparator(mem, layout.main, layout.main.top + Px(74));
-    DrawCardSeparator(mem, layout.main, layout.main.top + 2 * Px(74));
-    DrawCardSeparator(mem, layout.main, layout.main.top + 2 * Px(74) + Px(56));
-    DrawCardSeparator(mem, layout.startup, layout.startup.top + Px(56));
+    DrawCardSeparator(mem, layout.main, layout.main.top + Px(74) + Px(56));
     DrawCardSeparator(mem, layout.appearance, layout.appearance.top + Px(56));
 
     const UINT leftEllipsis =
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
     const int contentLeft = layout.main.left + Px(10);
-    const int mainTextRight = layout.toggleButton.left - Px(8);
-    RECT r = {contentLeft, layout.main.top + Px(14), mainTextRight,
-         layout.main.top + Px(40)};
-    DrawLabel(mem, T(L"Masquer les icônes système", L"Hide system icons"), r,
-              g.fontCardTitle, g.theme.text, leftEllipsis);
-    const wchar_t* subtitle =
-        T(L"Les icônes sélectionnées sont visibles.",
-          L"The selected icons are visible.");
-    COLORREF subtitleColor = g.theme.muted;
-    if (g.child) {
-        subtitle = T(L"Opération en cours…", L"Operation in progress…");
-        subtitleColor = g.theme.accent;
-    } else if (status.enabled && status.masked() && g.hideIcons == 0) {
-        subtitle = T(L"Aucune icône sélectionnée.", L"No icons selected.");
-    } else if (status.masked() && g.hideIcons != 0) {
-        subtitle = T(L"Les icônes sélectionnées sont masquées.",
-                     L"The selected icons are hidden.");
-    } else if (status.enabled) {
-        subtitle = T(L"En attente de l'agent…", L"Waiting for the agent…");
-    }
-    r = {contentLeft, layout.main.top + Px(40), mainTextRight,
-         layout.main.top + Px(62)};
-    DrawLabel(mem, subtitle, r, g.fontSmall, subtitleColor, leftEllipsis);
+    RECT r = {};
 
-    // Seconde ligne de la carte Masquage : choix des icônes système.
-    const int iconsTop = layout.main.top + Px(74);
+    // Première ligne de la carte Masquage : choix des icônes système.
+    const int iconsTop = layout.main.top;
     const int iconsTextRight = layout.iconVolumeButton.left - Px(8);
-    r = {contentLeft, iconsTop + Px(14), iconsTextRight, iconsTop + Px(40)};
-    DrawLabel(mem, T(L"Icônes à masquer", L"Icons to hide"), r,
-              g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, iconsTop + Px(8), layout.main.right - Px(10),
+         iconsTop + Px(34)};
+    DrawLabel(mem,
+              T(L"Icônes à masquer dans la zone de notification",
+                L"Icons to hide in the notification area"),
+              r, g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, iconsTop + Px(40), iconsTextRight, iconsTop + Px(62)};
-    DrawLabel(mem, FormatIconList(g.hideIcons, g.lang, true), r,
-              g.fontSmall, g.theme.muted, leftEllipsis);
+    DrawLabel(mem,
+              T(L"Icônes système en bas à droite.",
+                L"System icons at the bottom right."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    // Troisième ligne de la carte Masquage : réduction de la barre des tâches.
-    const int compactTop = layout.main.top + 2 * Px(74);
+    // Seconde ligne de la carte Masquage : réduction de la barre des tâches.
+    const int compactTop = layout.main.top + Px(74);
     const int compactTextRight = layout.compactButton.left - Px(8);
     r = {contentLeft, compactTop + Px(6), compactTextRight,
          compactTop + Px(29)};
-    DrawLabel(mem, T(L"Barre des tâches", L"Taskbar"), r, g.fontCardTitle,
-              g.theme.text, leftEllipsis);
+    DrawLabel(mem,
+              T(L"Réduire la largeur dans la barre des tâches",
+                L"Reduce width in the taskbar"),
+              r, g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, compactTop + Px(28), compactTextRight,
          compactTop + Px(48)};
     DrawLabel(mem,
@@ -1335,13 +1297,14 @@ void PaintWindow(HWND hwnd) {
                 L"Shrinks applications to icons when the taskbar is full."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    // Quatrième ligne de la carte Masquage : réordonnancement des miniatures.
-    const int reorderTop = layout.main.top + 2 * Px(74) + Px(56);
+    // Troisième ligne de la carte Masquage : réordonnancement des miniatures.
+    const int reorderTop = layout.main.top + Px(74) + Px(56);
     const int reorderTextRight = layout.reorderButton.left - Px(8);
     r = {contentLeft, reorderTop + Px(6), reorderTextRight,
          reorderTop + Px(29)};
-    DrawLabel(mem, T(L"Miniatures de la barre des tâches",
-                     L"Taskbar thumbnails"),
+    DrawLabel(mem,
+              T(L"Déplacer l'ordre des fenêtres dans la barre des tâches",
+                L"Reorder windows in the taskbar"),
               r, g.fontCardTitle, g.theme.text, leftEllipsis);
     r = {contentLeft, reorderTop + Px(28), reorderTextRight,
          reorderTop + Px(48)};
@@ -1358,8 +1321,7 @@ void PaintWindow(HWND hwnd) {
                       L"Drag and drop between adjacent thumbnails (24H2+)."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    // Carte Démarrage et alertes : deux lignes.
-    const int optionRowH = Px(56);
+    // Carte Démarrage : démarrage avec Windows.
     const int startupTop1 = layout.startup.top;
     const int autoTextRight = layout.autoButton.left - Px(8);
     r = {contentLeft, startupTop1 + Px(6), autoTextRight,
@@ -1373,19 +1335,8 @@ void PaintWindow(HWND hwnd) {
                 L"Starts the agent at sign-in."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    const int startupTop2 = layout.startup.top + optionRowH;
-    const int notifyTextRight = layout.notifyButton.left - Px(8);
-    r = {contentLeft, startupTop2 + Px(6), notifyTextRight,
-         startupTop2 + Px(29)};
-    DrawLabel(mem, T(L"Notification d'échec", L"Failure notification"), r,
-              g.fontCardTitle, g.theme.text, leftEllipsis);
-    r = {contentLeft, startupTop2 + Px(28), notifyTextRight,
-         startupTop2 + Px(48)};
-    DrawLabel(mem, T(L"Avertit si le masquage échoue.",
-                     L"Alerts if masking fails."),
-              r, g.fontSmall, g.theme.muted, leftEllipsis);
-
     // Carte Apparence : thème puis langue.
+    const int optionRowH = Px(56);
     const int appearanceTop1 = layout.appearance.top;
     const int themeTextRight = layout.themeAutoButton.left - Px(8);
     r = {contentLeft, appearanceTop1 + Px(6), themeTextRight,
@@ -1566,11 +1517,6 @@ void Refresh() {
             InvalidateRect(g.autostart, nullptr, TRUE);
             InvalidateRect(g.window, nullptr, FALSE);
         }
-        const bool notify = ReadDword(L"Notify", 1) != 0;
-        if (notify != g.notifyWanted) {
-            g.notifyWanted = notify;
-            InvalidateRect(g.notify, nullptr, TRUE);
-        }
         const DWORD icons = ReadDword(L"HideIcons", 1) & 7;
         if (icons != g.hideIcons) {
             g.hideIcons = icons;
@@ -1603,11 +1549,6 @@ void Refresh() {
     }
 
     SetButtonText(
-        g.toggle,
-        status.enabled
-            ? T(L"Masquer les icônes (activé)", L"Hide icons (enabled)")
-            : T(L"Masquer les icônes (désactivé)", L"Hide icons (disabled)"));
-    SetButtonText(
         g.autostart,
         g.autostartWanted
             ? T(L"Démarrer avec Windows (activé)",
@@ -1623,12 +1564,6 @@ void Refresh() {
     SetButtonText(g.iconVolume, T(L"Volume", L"Volume"));
     SetButtonText(g.iconNetwork, T(L"Réseau", L"Network"));
     SetButtonText(g.iconBattery, T(L"Batterie", L"Battery"));
-    SetButtonText(g.notify,
-                  g.notifyWanted
-                      ? T(L"Notification d'échec (activée)",
-                          L"Failure notification (enabled)")
-                      : T(L"Notification d'échec (désactivée)",
-                          L"Failure notification (disabled)"));
     SetButtonText(g.about, T(L"À propos", L"About"));
     SetButtonText(g.install,
                   IsInstalled() ? T(L"Désinstaller", L"Uninstall")
@@ -1658,17 +1593,12 @@ void Refresh() {
     SetButtonText(g.logClear,
                   T(L"Vider les journaux", L"Clear logs"));
 
-    if (g.enabled != (status.enabled != 0)) {
-        g.enabled = status.enabled != 0;
-        InvalidateRect(g.toggle, nullptr, TRUE);
-    }
-
     wchar_t keyBuf[256];
     _snwprintf_s(keyBuf, _TRUNCATE,
-                 L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu|%lu|%d|%d|%d",
+                 L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu|%lu|%d|%d",
                  status.enabled, status.pid, status.applied, status.hookPid,
                  status.hookEarly, status.agent ? 1 : 0, g.child ? 1 : 0,
-                 ReadDword(L"Log"), g.hideIcons, g.notifyWanted ? 1 : 0,
+                 ReadDword(L"Log"), g.hideIcons,
                  g.taskbarCompactWanted ? 1 : 0,
                  g.thumbnailReorderWanted ? 1 : 0);
     std::wstring key = keyBuf;
@@ -1701,9 +1631,9 @@ void Refresh() {
 }
 
 void InvalidateAllButtons() {
-    for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
+    for (HWND button : {g.autostart, g.themeAuto, g.themeLight,
                         g.themeDark, g.langAuto, g.langFr, g.langEn,
-                        g.iconVolume, g.iconNetwork, g.iconBattery, g.notify,
+                        g.iconVolume, g.iconNetwork, g.iconBattery,
                         g.compact, g.reorder, g.about, g.install, g.installHelp,
                         g.logClear}) {
         if (button) {
@@ -1764,17 +1694,12 @@ void RunCli(const wchar_t* args) {
     }
     CloseHandle(pi.hThread);
     g.child = pi.hProcess;
-    EnableWindow(g.toggle, FALSE);
-    InvalidateRect(g.toggle, nullptr, TRUE);
-    Refresh();
-}
-
-void OnToggle() {
-    if (g.child) {
-        return;
+    for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
+        if (button) {
+            EnableWindow(button, FALSE);
+        }
     }
-    bool enabled = ReadDword(L"Enabled") != 0;
-    RunCli(enabled ? L"off" : L"on --log");
+    Refresh();
 }
 
 void OnTimer() {
@@ -1784,8 +1709,12 @@ void OnTimer() {
         GetExitCodeProcess(g.child, &code);
         CloseHandle(g.child);
         g.child = nullptr;
-        EnableWindow(g.toggle, TRUE);
-        InvalidateRect(g.toggle, nullptr, TRUE);
+        for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
+            if (button) {
+                EnableWindow(button, TRUE);
+                InvalidateRect(button, nullptr, TRUE);
+            }
+        }
         failed = code != 0;
         // on/off du CLI modifient la clé Run : rétablir le choix de la case.
         SetAutostart(g.autostartWanted);
@@ -1812,31 +1741,29 @@ void OnTimer() {
 }
 
 void Layout(int width, int height) {
-    if (!g.logAgent || !g.logPayload || !g.toggle || !g.autostart ||
+    if (!g.logAgent || !g.logPayload || !g.autostart ||
         !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
         !g.langFr || !g.langEn || !g.iconVolume || !g.iconNetwork ||
-        !g.iconBattery || !g.notify || !g.compact || !g.reorder || !g.about ||
+        !g.iconBattery || !g.compact || !g.reorder || !g.about ||
         !g.install || !g.installHelp || !g.logClear) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
-    const HWND controls[] = {g.toggle,      g.autostart,    g.themeAuto,
-                             g.themeLight,  g.themeDark,    g.langAuto,
-                             g.langFr,      g.langEn,       g.iconVolume,
-                             g.iconNetwork, g.iconBattery,  g.notify,
-                             g.compact,     g.reorder,       g.about,
-                             g.install,     g.installHelp,   g.logClear,
-                             g.logAgent,    g.logPayload};
-    const RECT rects[] = {layout.toggleButton,     layout.autoButton,
-                          layout.themeAutoButton,  layout.themeLightButton,
-                          layout.themeDarkButton,  layout.langAutoButton,
-                          layout.langFrButton,     layout.langEnButton,
-                          layout.iconVolumeButton, layout.iconNetworkButton,
-                          layout.iconBatteryButton, layout.notifyButton,
-                          layout.compactButton,   layout.reorderButton,
-                          layout.aboutButton,     layout.installButton,
+    const HWND controls[] = {g.autostart,    g.themeAuto,    g.themeLight,
+                             g.themeDark,    g.langAuto,     g.langFr,
+                             g.langEn,       g.iconVolume,   g.iconNetwork,
+                             g.iconBattery,  g.compact,      g.reorder,
+                             g.about,        g.install,      g.installHelp,
+                             g.logClear,     g.logAgent,     g.logPayload};
+    const RECT rects[] = {layout.autoButton,        layout.themeAutoButton,
+                          layout.themeLightButton,  layout.themeDarkButton,
+                          layout.langAutoButton,    layout.langFrButton,
+                          layout.langEnButton,      layout.iconVolumeButton,
+                          layout.iconNetworkButton, layout.iconBatteryButton,
+                          layout.compactButton,     layout.reorderButton,
+                          layout.aboutButton,       layout.installButton,
                           layout.installHelpButton, layout.logClearButton,
-                          layout.logAgent,        layout.logPayload};
+                          layout.logAgent,          layout.logPayload};
     const int controlCount = static_cast<int>(sizeof(controls) / sizeof(controls[0]));
     HDWP hdwp = BeginDeferWindowPos(controlCount);
     for (int i = 0; i < controlCount; ++i) {
@@ -2352,11 +2279,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         HINSTANCE inst = reinterpret_cast<HINSTANCE>(
             GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
-        g.toggle = CreateWindowExW(
-            0, L"BUTTON", T(L"Masquer l'icône Volume", L"Hide the Volume icon"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdToggle)), inst,
-            nullptr);
         g.autostart = CreateWindowExW(
             0, L"BUTTON", T(L"Démarrer avec Windows", L"Start with Windows"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2408,12 +2330,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdIconBattery)), inst,
             nullptr);
-        g.notifyWanted = ReadDword(L"Notify", 1) != 0;
-        g.notify = CreateWindowExW(
-            0, L"BUTTON", T(L"Notification d'échec", L"Failure notification"),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdNotify)), inst,
-            nullptr);
         g.taskbarCompactWanted = ReadDword(L"TaskbarCompact", 0) != 0;
         g.compact = CreateWindowExW(
             0, L"BUTTON", T(L"Barre des tâches", L"Taskbar"),
@@ -2449,10 +2365,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLogClear)), inst,
             nullptr);
-        for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
+        for (HWND button : {g.autostart, g.themeAuto, g.themeLight,
                             g.themeDark, g.langAuto, g.langFr, g.langEn,
                             g.iconVolume, g.iconNetwork, g.iconBattery,
-                            g.notify, g.compact, g.reorder, g.about, g.install,
+                            g.compact, g.reorder, g.about, g.install,
                             g.installHelp, g.logClear}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
@@ -2575,10 +2491,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
         const bool disabled = (item->itemState & ODS_DISABLED) != 0;
         const bool focus = (item->itemState & ODS_FOCUS) != 0;
-        if (item->CtlID == kIdToggle) {
-            DrawSwitch(item->hDC, item->rcItem, g.enabled, disabled, focus);
-            return TRUE;
-        }
         if (item->CtlID == kIdAutostart) {
             DrawSwitch(item->hDC, item->rcItem, g.autostartWanted, disabled,
                        focus);
@@ -2617,10 +2529,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                              (g.hideIcons & bit) != 0, focus, bit);
             return TRUE;
         }
-        if (item->CtlID == kIdNotify) {
-            DrawSwitch(item->hDC, item->rcItem, g.notifyWanted, disabled, focus);
-            return TRUE;
-        }
         if (item->CtlID == kIdCompact) {
             DrawSwitch(item->hDC, item->rcItem, g.taskbarCompactWanted,
                        disabled, focus);
@@ -2655,10 +2563,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return FALSE;
     }
     case WM_COMMAND:
-        if (LOWORD(wParam) == kIdToggle && HIWORD(wParam) == BN_CLICKED) {
-            OnToggle();
-        } else if (LOWORD(wParam) == kIdAutostart &&
-                   HIWORD(wParam) == BN_CLICKED) {
+        if (LOWORD(wParam) == kIdAutostart &&
+            HIWORD(wParam) == BN_CLICKED) {
             const bool wanted = !g.autostartWanted;
             if (SetAutostart(wanted)) {
                 g.autostartWanted = wanted;
@@ -2691,6 +2597,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                    (LOWORD(wParam) == kIdIconVolume ||
                     LOWORD(wParam) == kIdIconNetwork ||
                     LOWORD(wParam) == kIdIconBattery)) {
+            if (g.child) {
+                return 0;
+            }
             const DWORD bit = LOWORD(wParam) == kIdIconVolume    ? kIconVolume
                               : LOWORD(wParam) == kIdIconNetwork ? kIconNetwork
                                                                  : kIconBattery;
@@ -2702,13 +2611,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
-            Refresh();
-        } else if (LOWORD(wParam) == kIdNotify &&
-                   HIWORD(wParam) == BN_CLICKED) {
-            g.notifyWanted = !g.notifyWanted;
-            WriteDword(L"Notify", g.notifyWanted ? 1 : 0);
-            InvalidateRect(g.notify, nullptr, TRUE);
-            Refresh();
+            // Les boutons d'icônes activent le masquage : au moins une icône
+            // sélectionnée lance l'agent, aucune ne l'arrête.
+            const bool enabled = ReadDword(L"Enabled", 0) != 0;
+            if (g.hideIcons != 0 && !enabled) {
+                RunCli(L"on --log");
+            } else if (g.hideIcons == 0 && enabled) {
+                RunCli(L"off");
+            } else {
+                Refresh();
+            }
         } else if (LOWORD(wParam) == kIdCompact &&
                    HIWORD(wParam) == BN_CLICKED) {
             g.taskbarCompactWanted = !g.taskbarCompactWanted;

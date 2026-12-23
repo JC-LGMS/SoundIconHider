@@ -2,6 +2,13 @@
 
 **Français** | [English](README.en.md)
 
+**En bref :**
+
+- **Masquer / restaurer** les icônes système **Volume**, **Réseau** et **Batterie** de la zone de notification.
+- **Réduire la largeur** des boutons de la barre des tâches quand elle est pleine.
+- **Réordonner les fenêtres** dans la barre des tâches par glisser-déposer des miniatures (Windows 11 24H2+, miniatures adjacentes uniquement).
+- **Interface graphique et CLI** en français / anglais : thème clair/sombre, démarrage avec Windows, journaux, installation / désinstallation, vérification opt-in des mises à jour.
+
 Masque les icônes système **Volume**, **Réseau** et **Batterie** (au choix) de
 la zone de notification (barre d'état système) de Windows 11, sans désinstaller
 ni modifier les autres applications.
@@ -30,15 +37,17 @@ patch suivante taguée `vX.Y.Z`.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
-  `notify`, `log`, `theme`, `lang`, `about`, `update-check`,
+  `log`, `theme`, `lang`, `about`, `update-check`,
   `install`/`uninstall`, `version`), agent résident et démarrage automatique à
   l'ouverture de session.
-- Interface graphique réorganisée en cartes : **Masquage** (activation +
-  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons + réglages
-  « Barre des tâches » et « Miniatures » avec explications), **Démarrage et alertes** (démarrage
-  avec Windows + notification d'échec), **Apparence** (thème + langue),
-  **État** et **Journaux** ; interrupteurs,
-  état détaillé, journaux Agent et Payload colorés (les erreurs et
+- Interface graphique réorganisée en cartes espacées : **Masquage** (boutons
+  Volume / Réseau / Batterie avec pictogrammes, qui activent ou désactivent le
+  masquage, + réglages « Réduire la largeur dans la barre des tâches » et
+  « Déplacer l'ordre des fenêtres dans la barre des tâches » avec explications),
+  **Démarrage** (démarrage avec Windows), **Apparence** (thème + langue),
+  **État** et **Journaux** ; interrupteurs, fenêtre 600 DIP de large,
+  notification d'échec toujours active (sans option), état détaillé, journaux
+  Agent et Payload colorés (les erreurs et
   avertissements sont mis en évidence), **noms de fichiers de journaux
   cliquables** (ouvre l'explorateur sur le fichier) et **poubelle avec
   confirmation** pour vider les journaux, panneau **« À propos »**, bouton
@@ -58,7 +67,8 @@ patch suivante taguée `vX.Y.Z`.
   et Démarrer gardent leur taille Windows. Appliqué à chaud sans redémarrer
   explorer, actif quand le masquage est activé (`on`), restauré par `off`.
 - **Réordonnancement des miniatures de la barre des tâches** (`reorder on|off`,
-  `ThumbnailReorder`) : glisser-déposer d'une miniature sur une miniature
+  `ThumbnailReorder`, réglage « Déplacer l'ordre des fenêtres dans la barre des
+  tâches ») : glisser-déposer d'une miniature sur une miniature
   **adjacente** pour inverser leurs deux applications dans le groupe de la
   barre des tâches (voie XAML, **Windows 11 24H2+ uniquement**). Appliqué à
   chaud sans redémarrer explorer et indépendant du masquage ; l'ordre choisi
@@ -68,7 +78,7 @@ patch suivante taguée `vX.Y.Z`.
   (interrupteur grisé) et `reorder on` refuse le réglage (code 2).
 - Détection automatique de `SystemTray.dll` et `Taskbar.View.dll` par
   signature (plus de RVA ni de `TimeDateStamp` figés) et notification système
-  en cas d'échec du masquage (désactivable, `Notify`).
+  en cas d'échec du masquage (toujours active, sans option).
 - Multilingue français / anglais sur toute l'application : interface, CLI,
   messages de l'agent et du payload ; les journaux déjà écrits conservent
   leur langue d'origine.
@@ -104,8 +114,6 @@ cd bin
 .\TraySlim.exe log path        # dossier des journaux
 .\TraySlim.exe log open        # ouvre le dossier des journaux dans l'explorateur
 .\TraySlim.exe log clear --yes # vide agent.log / payload.log et leurs .old
-.\TraySlim.exe notify on       # active la notification d'échec (défaut)
-.\TraySlim.exe notify off      # désactive la notification d'échec
 .\TraySlim.exe compact on      # réduit les boutons des applications jusqu'aux icônes quand la barre est pleine
 .\TraySlim.exe compact off     # boutons Windows par défaut
 .\TraySlim.exe reorder on      # réordonne les miniatures par glisser-déposer (Windows 11 24H2+, adjacentes)
@@ -134,7 +142,6 @@ GUI/CLI :
 | Démarrer avec Windows | `autostart on\|off` | Ajoute/retire uniquement la valeur Run, sans couper l'agent en cours |
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
 | Dossier / vidage des journaux | `log path\|open\|clear [--yes]` | Affiche le dossier, l'ouvre, ou supprime `agent.log`, `payload.log` et les `.old` (confirmation `--yes` obligatoire) |
-| Notification d'échec | `notify on\|off` | Écrit `Notify` (défaut 1) ; bulle système si le masquage échoue après les tentatives de l'agent |
 | Barre des tâches adaptative | `compact on\|off` | Écrit `TaskbarCompact` (défaut 0) : répartit l'espace entre Démarrer et la zone de notification en réduisant les boutons des applications en cours de 180 à 32 DIP, libellé masqué sous 48 DIP ; appliqué à chaud, actif quand le masquage est activé (`on`) |
 | Réordonnancement des miniatures | `reorder on\|off` | Écrit `ThumbnailReorder` (défaut 0) : glisser-déposer entre miniatures **adjacentes** (Windows 11 24H2+ uniquement) ; appliqué à chaud, ordre non conservé au redémarrage d'explorer ; si la version de Windows ou les signatures ne conviennent pas, `status`/l'interface l'indiquent et `reorder on` renvoie le code 2 |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
@@ -143,7 +150,7 @@ GUI/CLI :
 | Mises à jour | `update-check` | Interroge la dernière release GitHub (WinHTTP, opt-in, aucun appel/téléchargement automatique) ; code 0 si à jour ou version plus récente trouvée, 1 en cas d'erreur réseau/HTTP |
 | Installer / désinstaller | `install` / `uninstall` | Copie les 4 binaires dans `%LOCALAPPDATA%\Programs\TraySlim`, crée un raccourci dans le menu Démarrer et pointe la clé Run dessus ; `uninstall` remet `Enabled=0`, retire la clé Run et le raccourci, et supprime les fichiers installés (ceux encore utilisés sont supprimés à la fermeture de TraySlim ; journaux conservés) |
 | Version | `version` (ou `--version`, `-v`) | Affiche `TraySlim X.Y.Z` (version injectée au build depuis le tag Git) ; version aussi affichée en pied de fenêtre (centrée) et dans `status` |
-| État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, notification, barre des tâches, thème, langue, version |
+| État complet | `status` | Réglage, agent, explorer, payload, icônes masquées, démarrage auto, journaux, barre des tâches, miniatures, thème, langue, version |
 
 - `on` écrit `HKCU\Software\TraySlim\Enabled=1`, installe la valeur
   `TraySlim` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
@@ -190,24 +197,26 @@ GUI/CLI :
   installée se ferme d'elle-même après confirmation pour permettre la
   suppression. Les réglages du registre et les journaux sont conservés.
 - L'interface graphique n'active pas les journaux à l'ouverture : elle
-  conserve le réglage `Log` existant (utiliser `log on|off` pour le changer),
-  et appelle `TraySlim.exe on --log` / `off` (une activation via
-  l'interface active donc les journaux). L'interrupteur « Démarrer
-  avec Windows » pilote uniquement la clé Run, sans couper l'agent en cours ;
+  conserve le réglage `Log` existant (utiliser `log on|off` pour le changer).
+  Les boutons d'icônes pilotent le masquage : sélectionner au moins une icône
+  appelle `TraySlim.exe on --log` (active donc les journaux), désélectionner la
+  dernière appelle `off`. La notification d'échec est toujours active (aucune
+  option). L'interrupteur « Démarrer avec Windows » pilote uniquement la clé
+  Run, sans couper l'agent en cours ;
   son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
   prochaine ouverture de session tant que l'agent n'est pas relancé. Un
-  changement fait en CLI (`autostart`, `icons`, `notify`, `compact`, `reorder`,
+  changement fait en CLI (`autostart`, `icons`, `compact`, `reorder`,
   `theme`, `lang`) est répercuté à chaud dans l'interface ouverte.
 
 ### Journaux de diagnostic
 
-Activés par `on --log`, `log on`, ou par une activation via l'interface
-graphique (modifiable à chaud sans redémarrer explorer) :
+Activés par `on --log`, `log on`, ou par la sélection d'une icône dans
+l'interface graphique (modifiable à chaud sans redémarrer explorer) :
 
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
-- `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`, `Notify`,
+- `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`,
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport`, `Log`,
   `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
@@ -246,7 +255,7 @@ que `log clear --yes`).
    l'agent redémarre alors explorer jusqu'à deux fois pour injecter à temps
    (`HookEarly=1`), uniquement si explorer vient d'être lancé (moins de
    2 minutes) ; sinon il journalise un avertissement, affiche une notification
-   d'échec (si `Notify=1`) et demande de relancer explorer manuellement pour ne
+   d'échec et demande de relancer explorer manuellement pour ne
    pas fermer les fenêtres en cours. C'est le cas typique au démarrage de
    session : les icônes sont masquées ~4–5 s après l'ouverture de session, avec
    un bref redémarrage d'explorer. Si la signature de `SystemTray.dll` est
@@ -448,8 +457,8 @@ Limites connues :
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
-- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (53 vérifications ;
-  sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
+  sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`,
   `TaskbarCompact`, `ThumbnailReorder` et la clé Run ; ne touche ni à `Enabled`
   ni aux journaux) ;
   auto-tests du classement des journaux, de la lecture de queue, de

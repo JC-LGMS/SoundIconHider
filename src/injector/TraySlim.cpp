@@ -12,7 +12,6 @@
 //   TraySlim.exe theme auto|light|dark   règle le thème de l'interface
 //   TraySlim.exe lang auto|fr|en         règle la langue (FR/EN)
 //   TraySlim.exe icons [...]             choisit les icônes système à masquer
-//   TraySlim.exe notify on|off           active/désactive la notification d'échec
 //   TraySlim.exe compact on|off          réduit les boutons de la barre des tâches jusqu'aux icônes
 //   TraySlim.exe reorder on|off          réordonne les miniatures de la barre des tâches par glisser-déposer (Windows 11 24H2+)
 //   TraySlim.exe about                   informations sur l'application
@@ -375,11 +374,6 @@ DWORD WINAPI FailureNoticeThread(LPVOID param) {
 }
 
 void ShowFailureNotification(const wchar_t* text) {
-    if (ReadDword(L"Notify", 1) == 0) {
-        AgentLog(T(L"notification d'echec desactivee",
-                   L"failure notification disabled"));
-        return;
-    }
     auto* notice = new FailureNotice{};
     wcscpy_s(notice->text, text);
     HANDLE thread =
@@ -746,9 +740,6 @@ int CmdStatus() {
     wprintf(T(L"Journaux       : %s\n", L"Logs           : %s\n"),
             ReadDword(L"Log") ? T(L"activés (Log=1)", L"enabled (Log=1)")
                               : T(L"désactivés (Log=0)", L"disabled (Log=0)"));
-    wprintf(T(L"Notification   : %s\n", L"Notification   : %s\n"),
-            ReadDword(L"Notify", 1) ? T(L"activée", L"enabled")
-                                   : T(L"désactivée", L"disabled"));
     wprintf(T(L"Barre des tâches: %s\n", L"Taskbar        : %s\n"),
             ReadDword(L"TaskbarCompact", 0)
                 ? T(L"réduction auto jusqu'aux icônes",
@@ -882,18 +873,6 @@ int CmdReorder(bool enable) {
     wprintf(T(L"OK : réordonnancement des miniatures par glisser-déposer %s (Windows 11 24H2+, miniatures adjacentes uniquement).\n",
               L"OK: thumbnail drag-and-drop reordering %s (Windows 11 24H2+, adjacent thumbnails only).\n"),
             enable ? T(L"activé", L"enabled") : T(L"désactivé", L"disabled"));
-    return 0;
-}
-
-int CmdNotify(bool enable) {
-    if (!WriteDword(L"Notify", enable ? 1 : 0)) {
-        wprintf(T(L"Impossible d'écrire le réglage Notify.\n",
-                  L"Unable to write the Notify setting.\n"));
-        return 2;
-    }
-    wprintf(T(L"OK : notification d'échec %s.\n",
-              L"OK: failure notification %s.\n"),
-            enable ? T(L"activée", L"enabled") : T(L"désactivée", L"disabled"));
     return 0;
 }
 
@@ -1255,7 +1234,6 @@ void PrintUsage() {
         L"  TraySlim.exe lang auto|fr|en        règle la langue (alias : francais, english)\n"
         L"  TraySlim.exe icons [all|none|volume,network,battery]\n"
         L"                                            choisit les icônes système à masquer\n"
-        L"  TraySlim.exe notify on|off          active/désactive la notification d'échec\n"
         L"  TraySlim.exe compact on|off         réduit les boutons d'applications jusqu'aux icônes quand la barre est pleine\n"
         L"  TraySlim.exe reorder on|off         réordonne les miniatures de la barre des tâches par glisser-déposer (Windows 11 24H2+)\n"
         L"  TraySlim.exe about                  informations sur l'application\n"
@@ -1274,7 +1252,6 @@ void PrintUsage() {
         L"  TraySlim.exe lang auto|fr|en        sets the language (aliases: francais, english)\n"
         L"  TraySlim.exe icons [all|none|volume,network,battery]\n"
         L"                                            chooses which system icons to hide\n"
-        L"  TraySlim.exe notify on|off          enables/disables the failure notification\n"
         L"  TraySlim.exe compact on|off         shrinks application buttons down to icons as the taskbar fills\n"
         L"  TraySlim.exe reorder on|off         reorders taskbar thumbnails by drag and drop (Windows 11 24H2+)\n"
         L"  TraySlim.exe about                  application information\n"
@@ -1361,15 +1338,6 @@ int ConMain(int argc, wchar_t** argv) {
     }
     if (cmd == L"lang" && argc == 3) {
         return CmdLang(argv[2]);
-    }
-    if (cmd == L"notify" && argc == 3) {
-        std::wstring value = argv[2];
-        if (value == L"on") {
-            return CmdNotify(true);
-        }
-        if (value == L"off") {
-            return CmdNotify(false);
-        }
     }
     if (cmd == L"compact" && argc == 3) {
         std::wstring value = argv[2];
