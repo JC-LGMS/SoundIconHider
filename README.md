@@ -29,12 +29,13 @@ patch suivante taguée `vX.Y.Z`.
   touchées, même si Windows les masque déjà.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
-- CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `notify`, `log`,
-  `theme`, `lang`, `about`, `update-check`, `install`/`uninstall`, `version`),
-  agent résident et démarrage automatique à l'ouverture de session.
+- CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
+  `notify`, `log`, `theme`, `lang`, `about`, `update-check`,
+  `install`/`uninstall`, `version`), agent résident et démarrage automatique à
+  l'ouverture de session.
 - Interface graphique réorganisée en cartes : **Masquage** (activation +
-  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons + réglage
-  « Barre des tâches » avec explication), **Démarrage et alertes** (démarrage
+  choix Volume / Réseau / Batterie avec pictogrammes sur les boutons + réglages
+  « Barre des tâches » et « Miniatures » avec explications), **Démarrage et alertes** (démarrage
   avec Windows + notification d'échec), **Apparence** (thème + langue),
   **État** et **Journaux** ; interrupteurs,
   état détaillé, journaux Agent et Payload colorés (les erreurs et
@@ -56,6 +57,12 @@ patch suivante taguée `vX.Y.Z`.
   bascule les applications en trop dans le menu « ... ». Les boutons épinglés
   et Démarrer gardent leur taille Windows. Appliqué à chaud sans redémarrer
   explorer, actif quand le masquage est activé (`on`), restauré par `off`.
+- **Réordonnancement des miniatures de la barre des tâches** (`reorder on|off`,
+  `ThumbnailReorder`) : glisser-déposer d'une miniature sur une miniature
+  **adjacente** pour inverser leurs deux applications dans le groupe de la
+  barre des tâches (voie XAML, **Windows 11 24H2+ uniquement**). Appliqué à
+  chaud sans redémarrer explorer et indépendant du masquage ; l'ordre choisi
+  n'est pas conservé au redémarrage d'explorer ni de Windows.
 - Détection automatique de `SystemTray.dll` et `Taskbar.View.dll` par
   signature (plus de RVA ni de `TimeDateStamp` figés) et notification système
   en cas d'échec du masquage (désactivable, `Notify`).
@@ -98,6 +105,8 @@ cd bin
 .\TraySlim.exe notify off      # désactive la notification d'échec
 .\TraySlim.exe compact on      # réduit les boutons des applications jusqu'aux icônes quand la barre est pleine
 .\TraySlim.exe compact off     # boutons Windows par défaut
+.\TraySlim.exe reorder on      # réordonne les miniatures par glisser-déposer (Windows 11 24H2+, adjacentes)
+.\TraySlim.exe reorder off     # ordre des miniatures par défaut
 .\TraySlim.exe theme auto      # thème de l'interface : suit Windows
 .\TraySlim.exe theme light     # thème clair (alias : clair)
 .\TraySlim.exe theme dark      # thème sombre (alias : sombre)
@@ -124,6 +133,7 @@ GUI/CLI :
 | Dossier / vidage des journaux | `log path\|open\|clear [--yes]` | Affiche le dossier, l'ouvre, ou supprime `agent.log`, `payload.log` et les `.old` (confirmation `--yes` obligatoire) |
 | Notification d'échec | `notify on\|off` | Écrit `Notify` (défaut 1) ; bulle système si le masquage échoue après les tentatives de l'agent |
 | Barre des tâches adaptative | `compact on\|off` | Écrit `TaskbarCompact` (défaut 0) : répartit l'espace entre Démarrer et la zone de notification en réduisant les boutons des applications en cours de 180 à 32 DIP, libellé masqué sous 48 DIP ; appliqué à chaud, actif quand le masquage est activé (`on`) |
+| Réordonnancement des miniatures | `reorder on\|off` | Écrit `ThumbnailReorder` (défaut 0) : glisser-déposer entre miniatures **adjacentes** (Windows 11 24H2+ uniquement) ; appliqué à chaud, ordre non conservé au redémarrage d'explorer |
 | Thème de l'interface | `theme auto\|light\|dark` | `auto` suit Windows ; alias `clair` et `sombre` ; appliqué à chaud si l'interface est ouverte |
 | Langue de l'application | `lang auto\|fr\|en` | `auto` suit Windows ; alias `francais`/`french` et `anglais`/`english` ; appliqué à chaud (interface + nouveaux journaux) |
 | À propos | `about` | Nom, version, licence GPL-3.0-or-later, dépôt GitHub, remerciements, bouton « Vérifier les mises à jour » et lien cliquable vers la release le cas échéant (même panneau dans l'interface) |
@@ -151,6 +161,16 @@ GUI/CLI :
   à chaque mise à jour des boutons) ; `compact off` restaure les libellés et
   largeurs d'origine. Le réglage n'agit que lorsque le masquage est activé
   (`on`).
+- `reorder on` autorise le réordonnancement des miniatures de la barre des
+  tâches par glisser-déposer dans la liste XAML (Windows 11 24H2+ ; sur une
+  version antérieure, le payload journalise l'absence des signatures et le
+  réglage reste sans effet). Seul le dépôt sur une miniature adjacente est
+  pris en compte : la miniature glissée et sa voisine échangent leur place
+  dans le groupe de tâches et les boutons de la barre des tâches sont
+  réordonnés en conséquence. Le changement est lu à chaud par le payload sans
+  redémarrer explorer ; l'ordre n'est pas mémorisé et revient à l'ordre
+  Windows après un redémarrage d'explorer. `reorder off` rétablit le
+  comportement d'origine du glisser-déposer.
 - `install` copie `TraySlim.exe`, `TraySlimAgent.exe`,
   `TraySlimGui.exe` et `TraySlimPayload.dll` dans
   `%LOCALAPPDATA%\Programs\TraySlim` (aucune élévation), crée le
@@ -170,8 +190,8 @@ GUI/CLI :
   son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
   prochaine ouverture de session tant que l'agent n'est pas relancé. Un
-  changement fait en CLI (`autostart`, `icons`, `notify`, `theme`, `lang`) est
-  répercuté à chaud dans l'interface ouverte.
+  changement fait en CLI (`autostart`, `icons`, `notify`, `compact`, `reorder`,
+  `theme`, `lang`) est répercuté à chaud dans l'interface ouverte.
 
 ### Journaux de diagnostic
 
@@ -181,7 +201,8 @@ graphique (modifiable à chaud sans redémarrer explorer) :
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
 - `HKCU\Software\TraySlim` : `Enabled`, `HideIcons`, `Notify`,
-  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
+  `TaskbarCompact`, `ThumbnailReorder`, `Log`, `HookPid`, `HookEarly`,
+  `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
 
@@ -253,6 +274,18 @@ juste avant la première modification de TraySlim puis restaurées à la
 désactivation de l'option ou à `off` ; un bouton que TraySlim n'a pas modifié
 n'est pas touché (un bouton épinglé qui devient « en cours » garde ainsi sa
 taille Windows actuelle).
+
+Pour `ThumbnailReorder=1` (Windows 11 24H2+ uniquement), le payload accroche
+la création des miniatures (`TaskItemThumbnail`), la récupération de leur
+liste (`TaskGroup::Thumbnails`) et le glisser-déposer dans `Taskbar.View.dll`
+(`HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`,
+`FlyoutFrame::UpdateFlyoutPosition`), ainsi que le réordonnancement des boutons
+et le filtre des tâches dans `Taskbar.dll` (`CTaskListWnd`, `TaskItemFilter`,
+`CTaskBtnGroup`) et `comctl32!DPA_GetPtr`. Au dépôt d'une miniature sur l'une
+de ses deux voisines (états XAML `Pressed`/`RequestingAttentionPressed` et
+survol), il échange les tâches correspondantes dans le groupe puis réinsère
+les boutons décalés dans la barre des tâches ; l'ordre des miniatures et des
+boutons est ainsi cohérent pendant la session.
 
 ## Compilation
 
@@ -348,6 +381,15 @@ que ci-dessus avec les symboles
 et `winrt::Taskbar::implementation::TaskListButton::UpdateVisualStates`, puis
 mettre à jour `kMinScalableWidthSignature` et `kUpdateVisualStatesSignature`.
 
+Réordonnancement des miniatures (Windows 11 24H2+ uniquement) :
+
+| Élément | Valeur |
+|---|---|
+| Modules | `Taskbar.dll` 10.0.10011.16384 (constructeur `TaskItemThumbnail` à 7 paramètres, `TaskGroup::Thumbnails`, `TaskItemFilter::IsTaskAllowed`, `CTaskListWnd::HandleExtendedUIClick`/`TaskInclusionChanged`, `CTaskListWnd::_GetTBGroupFromGroup`, `CTaskBtnGroup::GetGroupType`/`IndexOfTaskItem`, `CTaskGroup::GetNumItems`, vecteur de miniatures `Size`/`GetAt`) ; `comctl32.dll` (`DPA_GetPtr`, `DPA_DeletePtr`, `DPA_InsertPtr`) ; `Taskbar.View.dll` 2610.27000.0 (`HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`, `FlyoutFrame::UpdateFlyoutPosition`) |
+| Détection | signatures d'octets uniques dans les sections exécutables (aucune RVA ni date figées) ; vtable `ITaskListUI` retrouvée en cherchant le pointeur de `CTaskListWnd::TaskInclusionChanged` au slot 14 |
+| Accès WinUI 2 | appels COM bruts sur `IItemsRepeater` et `IItemsSourceView` (IID et slots vtable, sans projection C++/WinRT WinUI 2) |
+| Effet | glisser-déposer entre miniatures **adjacentes** uniquement : échange des deux tâches dans le groupe et réinsertion des boutons dans la barre des tâches ; ordre non conservé au redémarrage d'explorer |
+
 Limites connues :
 
 - Outil par session/utilisateur (HKCU) ; à activer séparément pour chaque
@@ -372,6 +414,13 @@ Limites connues :
   32 DIP, le menu « ... » de Windows reste utilisé pour celles qui ne tiennent
   plus. Les barres des tâches verticales et secondaires (multi-écrans) n'ont
   pas été testées.
+- Le réordonnancement des miniatures cible la voie XAML de Windows 11 24H2+
+  uniquement (pas de voie Win10 ni `TaskListThumbnailWnd`) : seules les
+  miniatures **adjacentes** peuvent être échangées et l'ordre n'est pas
+  conservé au redémarrage d'explorer ou de Windows. Une signature absente ou
+  ambiguë dans `Taskbar.dll`/`Taskbar.View.dll` n'empêche pas le masquage des
+  icônes ; le réordonnancement reste alors inactif et le journal le signale.
+  La barre secondaire (multi-écrans) n'a pas été testée.
 - L'identification Réseau/Batterie repose sur les glyphes Segoe Fluent listés
   par le mod Windhawk ; un glyphe inconnu d'une icône déjà masquée par le
   payload reste masqué tant que `Enabled=1` et est restauré à `off`.
@@ -390,9 +439,10 @@ Limites connues :
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
-- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (53 vérifications ;
   sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
-  `TaskbarCompact` et la clé Run ; ne touche ni à `Enabled` ni aux journaux) ;
+  `TaskbarCompact`, `ThumbnailReorder` et la clé Run ; ne touche ni à `Enabled`
+  ni aux journaux) ;
   auto-tests du classement des journaux, de la lecture de queue, de
   `update-check` et des décisions de l'agent : `build\test_log_classifier.exe`
   (33 cas), `build\test_log_io.exe`, `build\test_update_check.exe` et
@@ -443,6 +493,11 @@ Ce projet s'appuie sur des travaux et projets tiers :
   GPL-3.0) : listes des glyphes Volume, Réseau et Batterie, logique de mise en
   page du panneau `ControlCenterButton` (WrapGrid/StackPanel) et principe
   d'accroche du constructeur `IconView::IconView(void)`.
+- **m417z** pour le mod Windhawk **« Taskbar Thumbnail Reorder »**
+  (même dépôt `ramensoftware/windhawk-mods`, GPL-3.0) : logique de
+  réordonnancement des miniatures de la barre des tâches par glisser-déposer
+  (voie XAML Windows 11 24H2+), hooks de `Taskbar.dll`, `Taskbar.View.dll` et
+  `comctl32.dll`.
 - **Windhawk** ([ramensoftware/windhawk](https://github.com/ramensoftware/windhawk)),
   plateforme de modding Windows pour laquelle ce mod a été conçu et qui a
   servi de référence.
@@ -460,6 +515,7 @@ Copyright © 2026 Jean-Cyril Poiraud <jclgms@gmail.com>.
 GPL-3.0-or-later (`LICENSE`). La logique de détection des glyphes, de mise en
 page du panneau `ControlCenterButton` et d'accroche du constructeur `IconView`
 est adaptée du mod Windhawk
-« Taskbar tray system icon tweaks » de m417z
-(https://github.com/ramensoftware/windhawk-mods, GPL-3.0).
+« Taskbar tray system icon tweaks » de m417z, et le réordonnancement des
+miniatures par glisser-déposer du mod Windhawk « Taskbar Thumbnail Reorder »
+du même auteur (https://github.com/ramensoftware/windhawk-mods, GPL-3.0).
 MinHook est distribué sous BSD 2-Clause (`third_party\minhook\LICENSE.txt`).

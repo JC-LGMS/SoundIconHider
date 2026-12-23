@@ -28,12 +28,13 @@ patch release tagged `vX.Y.Z`.
   Windows already hides them.
 - Everything runs as a standard user, with no administrator rights; per-user
   settings under `HKCU` and full reversibility (`off`).
-- CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `notify`, `log`,
-  `theme`, `lang`, `about`, `update-check`, `install`/`uninstall`, `version`),
-  resident agent and automatic startup at sign-in.
+- CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
+  `notify`, `log`, `theme`, `lang`, `about`, `update-check`,
+  `install`/`uninstall`, `version`), resident agent and automatic startup at
+  sign-in.
 - Graphical interface reorganised into cards: **Masking** (enable switch +
   Volume / Network / Battery selection with icons on the buttons + “Taskbar”
-  setting with an explanation), **Startup and alerts** (Start with Windows +
+  and “Thumbnails” settings with explanations), **Startup and alerts** (Start with Windows +
   failure notification), **Appearance** (theme + language), **Status** and
   **Logs**; detailed
   status, colour-coded Agent and Payload logs (errors and warnings are
@@ -54,6 +55,11 @@ patch release tagged `vX.Y.Z`.
   Pinned buttons and Start keep their Windows size. Applied live without
   restarting explorer, active while masking is enabled (`on`), restored by
   `off`.
+- **Taskbar thumbnail reordering** (`reorder on|off`, `ThumbnailReorder`):
+  drag and drop a thumbnail onto an **adjacent** thumbnail to swap the two
+  applications in the taskbar group (XAML path, **Windows 11 24H2+ only**).
+  Applied live without restarting explorer and independent from masking; the
+  chosen order is not kept across an explorer or Windows restart.
 - Automatic `SystemTray.dll` and `Taskbar.View.dll` detection by signature (no
   hard-coded RVA or `TimeDateStamp`) and a system notification when masking
   fails (can be disabled, `Notify`).
@@ -94,6 +100,8 @@ cd bin
 .\TraySlim.exe notify off      # disables the failure notification
 .\TraySlim.exe compact on      # shrinks application buttons down to icons as the taskbar fills
 .\TraySlim.exe compact off     # default Windows buttons
+.\TraySlim.exe reorder on      # reorders thumbnails by drag and drop (Windows 11 24H2+, adjacent)
+.\TraySlim.exe reorder off     # default thumbnail order
 .\TraySlim.exe theme auto      # interface theme: follows Windows
 .\TraySlim.exe theme light     # light theme (alias: clair)
 .\TraySlim.exe theme dark      # dark theme (alias: sombre)
@@ -119,6 +127,7 @@ feature must keep this GUI/CLI parity:
 | Logs folder / clearing | `log path\|open\|clear [--yes]` | Shows the folder, opens it, or deletes `agent.log`, `payload.log` and `.old` files (`--yes` confirmation required) |
 | Failure notification | `notify on\|off` | Writes `Notify` (default 1); system balloon if masking fails after the agent's attempts |
 | Adaptive taskbar | `compact on\|off` | Writes `TaskbarCompact` (default 0): shares the space between Start and the notification area by shrinking running application buttons from 180 down to 32 DIP, label hidden below 48 DIP; applied live, active while masking is enabled (`on`) |
+| Thumbnail reordering | `reorder on\|off` | Writes `ThumbnailReorder` (default 0): drag and drop between **adjacent** thumbnails (Windows 11 24H2+ only); applied live, order not kept across an explorer restart |
 | Interface theme | `theme auto\|light\|dark` | `auto` follows Windows; aliases `clair` and `sombre`; applied live if the UI is open |
 | Application language | `lang auto\|fr\|en` | `auto` follows Windows; aliases `francais`/`french` and `anglais`/`english`; applied live (UI + new log lines) |
 | About | `about` | Name, version, GPL-3.0-or-later licence, GitHub repository, credits, “Check for updates” button and clickable release link when applicable (same panel in the UI) |
@@ -145,6 +154,14 @@ feature must keep this GUI/CLI parity:
   unchanged. The change applies live (re-evaluated about every 400 ms and on
   every button update); `compact off` restores the original labels and widths.
   The setting only acts while masking is enabled (`on`).
+- `reorder on` allows reordering taskbar thumbnails by drag and drop in the
+  XAML list (Windows 11 24H2+; on an older version the payload logs the missing
+  signatures and the setting has no effect). Only dropping onto an adjacent
+  thumbnail is handled: the dragged thumbnail and its neighbour swap places in
+  the task group and the taskbar buttons are reordered accordingly. The change
+  is read live by the payload without restarting explorer; the order is not
+  saved and returns to the Windows order after an explorer restart.
+  `reorder off` restores the original drag-and-drop behaviour.
 - `install` copies `TraySlim.exe`, `TraySlimAgent.exe`,
   `TraySlimGui.exe` and `TraySlimPayload.dll` to
   `%LOCALAPPDATA%\Programs\TraySlim` (no elevation), creates the
@@ -162,8 +179,8 @@ feature must keep this GUI/CLI parity:
   stopping the running agent; its choice is preserved across `on`/`off`. When
   disabled, the icon stays hidden for the current session but will no longer
   be hidden automatically at the next sign-in until the agent is started
-  again. Changes made from the CLI (`autostart`, `icons`, `notify`, `theme`,
-  `lang`) are reflected live in an open UI.
+  again. Changes made from the CLI (`autostart`, `icons`, `notify`, `compact`,
+  `reorder`, `theme`, `lang`) are reflected live in an open UI.
 
 ### Diagnostic logs
 
@@ -173,7 +190,8 @@ Enabled by `on --log`, `log on`, or by enabling from the graphical interface
 - `%LOCALAPPDATA%\TraySlim\agent.log`
 - `%LOCALAPPDATA%\TraySlim\payload.log`
 - `HKCU\Software\TraySlim`: `Enabled`, `HideIcons`, `Notify`,
-  `TaskbarCompact`, `Log`, `HookPid`, `HookEarly`, `HookUnsupported`, `AppliedPid`, `Kick`,
+  `TaskbarCompact`, `ThumbnailReorder`, `Log`, `HookPid`, `HookEarly`,
+  `HookUnsupported`, `AppliedPid`, `Kick`,
   `LastInjectStep`, `LastInjectError`, `GuiX`, `GuiY`, `GuiWidth`, `GuiHeight`,
   `GuiTheme`, `Lang`.
 
@@ -240,6 +258,18 @@ visibility are remembered per button just before TraySlim first modifies it,
 then restored when the option is disabled or on `off`; a button TraySlim did
 not modify is left untouched (a pinned button that becomes running keeps its
 current Windows size).
+
+For `ThumbnailReorder=1` (Windows 11 24H2+ only), the payload hooks thumbnail
+creation (`TaskItemThumbnail`), thumbnail list retrieval
+(`TaskGroup::Thumbnails`) and drag and drop in `Taskbar.View.dll`
+(`HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`,
+`FlyoutFrame::UpdateFlyoutPosition`), as well as button reordering and the
+task filter in `Taskbar.dll` (`CTaskListWnd`, `TaskItemFilter`,
+`CTaskBtnGroup`) and `comctl32!DPA_GetPtr`. When a thumbnail is dropped onto
+one of its two neighbours (XAML states `Pressed`/`RequestingAttentionPressed`
+and hover), it swaps the matching tasks in the group then re-inserts the
+shifted buttons in the taskbar; thumbnail and button order therefore stay
+consistent during the session.
 
 ## Building
 
@@ -332,6 +362,15 @@ update: same steps as above with symbols
 and `winrt::Taskbar::implementation::TaskListButton::UpdateVisualStates`, then
 update `kMinScalableWidthSignature` and `kUpdateVisualStatesSignature`.
 
+Thumbnail reordering (Windows 11 24H2+ only):
+
+| Item | Value |
+|---|---|
+| Modules | `Taskbar.dll` 10.0.10011.16384 (`TaskItemThumbnail` 7-parameter constructor, `TaskGroup::Thumbnails`, `TaskItemFilter::IsTaskAllowed`, `CTaskListWnd::HandleExtendedUIClick`/`TaskInclusionChanged`, `CTaskListWnd::_GetTBGroupFromGroup`, `CTaskBtnGroup::GetGroupType`/`IndexOfTaskItem`, `CTaskGroup::GetNumItems`, thumbnail vector `Size`/`GetAt`) ; `comctl32.dll` (`DPA_GetPtr`, `DPA_DeletePtr`, `DPA_InsertPtr`) ; `Taskbar.View.dll` 2610.27000.0 (`HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`, `FlyoutFrame::UpdateFlyoutPosition`) |
+| Detection | unique byte signatures in executable sections (no hard-coded RVA or timestamp); `ITaskListUI` vtable found by locating the `CTaskListWnd::TaskInclusionChanged` pointer at slot 14 |
+| WinUI 2 access | raw COM calls on `IItemsRepeater` and `IItemsSourceView` (IIDs and vtable slots, no WinUI 2 C++/WinRT projection) |
+| Effect | drag and drop between **adjacent** thumbnails only: swaps the two tasks in the group and re-inserts the buttons in the taskbar; order not kept across an explorer restart |
+
 Known limitations:
 
 - Per-session/per-user tool (`HKCU`); must be enabled separately for each
@@ -355,6 +394,12 @@ Known limitations:
   (`on`). Once every running application is at 32 DIP, Windows’ “...” menu is
   still used for applications that no longer fit. Vertical and secondary
   (multi-monitor) taskbars were not tested.
+- Thumbnail reordering targets the Windows 11 24H2+ XAML path only (no Win10
+  path or `TaskListThumbnailWnd`): only **adjacent** thumbnails can be swapped
+  and the order is not kept across an explorer or Windows restart. A missing or
+  ambiguous signature in `Taskbar.dll`/`Taskbar.View.dll` does not prevent icon
+  masking; reordering then stays inactive and the log reports it. Secondary
+  (multi-monitor) taskbars were not tested.
 - Network/Battery identification relies on the Segoe Fluent glyphs listed by
   the Windhawk mod; an unknown glyph on an icon already hidden by the payload
   stays hidden while `Enabled=1` and is restored on `off`.
@@ -372,9 +417,10 @@ Known limitations:
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
-- CLI smoke test: `powershell -File tools\smoke_test.ps1` (49 checks; backs up
+- CLI smoke test: `powershell -File tools\smoke_test.ps1` (53 checks; backs up
   and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`, `Notify`,
-  `TaskbarCompact` and the Run value; does not touch `Enabled` or logs); log
+  `TaskbarCompact`, `ThumbnailReorder` and the Run value; does not touch
+  `Enabled` or logs); log
   classifier, log tail reader, update-check and agent decision self-tests:
   `build\test_log_classifier.exe` (33 cases), `build\test_log_io.exe`,
   `build\test_update_check.exe` and `build\test_agent_policy.exe` (19 cases);
@@ -425,6 +471,10 @@ This project builds on third-party work and projects:
   GPL-3.0): Volume, Network and Battery glyph lists, `ControlCenterButton`
   panel layout logic (WrapGrid/StackPanel) and the `IconView::IconView(void)`
   constructor hook approach.
+- **m417z** for the Windhawk mod **“Taskbar Thumbnail Reorder”** (same
+  `ramensoftware/windhawk-mods` repository, GPL-3.0): taskbar thumbnail
+  drag-and-drop reordering logic (Windows 11 24H2+ XAML path), hooks in
+  `Taskbar.dll`, `Taskbar.View.dll` and `comctl32.dll`.
 - **Windhawk** ([ramensoftware/windhawk](https://github.com/ramensoftware/windhawk)),
   the Windows modding platform for which that mod was designed and which
   served as a reference.
@@ -440,6 +490,7 @@ Copyright © 2026 Jean-Cyril Poiraud <jclgms@gmail.com>.
 
 GPL-3.0-or-later (`LICENSE`). Glyph detection, `ControlCenterButton` panel
 layout and the `IconView` constructor hook are adapted from the Windhawk mod
-“Taskbar tray system icon tweaks” by m417z
+“Taskbar tray system icon tweaks” by m417z, and thumbnail drag-and-drop
+reordering from the Windhawk mod “Taskbar Thumbnail Reorder” by the same author
 (https://github.com/ramensoftware/windhawk-mods, GPL-3.0).
 MinHook is distributed under BSD 2-Clause (`third_party\minhook\LICENSE.txt`).

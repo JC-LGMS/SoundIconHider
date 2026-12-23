@@ -14,6 +14,7 @@
 //   TraySlim.exe icons [...]             choisit les icônes système à masquer
 //   TraySlim.exe notify on|off           active/désactive la notification d'échec
 //   TraySlim.exe compact on|off          réduit les boutons de la barre des tâches jusqu'aux icônes
+//   TraySlim.exe reorder on|off          réordonne les miniatures de la barre des tâches par glisser-déposer (Windows 11 24H2+)
 //   TraySlim.exe about                   informations sur l'application
 //   TraySlim.exe update-check            vérifie les mises à jour (opt-in)
 //   TraySlim.exe install|uninstall       installe dans LOCALAPPDATA/Programs ou désinstalle
@@ -753,6 +754,11 @@ int CmdStatus() {
                 ? T(L"réduction auto jusqu'aux icônes",
                     L"auto-shrink down to icons")
                 : T(L"boutons par défaut", L"default buttons"));
+    wprintf(T(L"Miniatures     : %s\n", L"Thumbnails     : %s\n"),
+            ReadDword(L"ThumbnailReorder", 0)
+                ? T(L"réordonnancement par glisser-déposer (24H2+, adjacentes)",
+                    L"drag-and-drop reordering (24H2+, adjacent)")
+                : T(L"ordre par défaut", L"default order"));
     const DWORD theme = ReadDword(L"GuiTheme", 0);
     const wchar_t* themeText =
         theme == 1   ? T(L"clair (choix manuel)", L"light (manual)")
@@ -842,6 +848,18 @@ int CmdCompact(bool enable) {
                        L"enabled (acts while masking is enabled)")
                    : T(L"désactivée (boutons par défaut)",
                        L"disabled (default buttons)"));
+    return 0;
+}
+
+int CmdReorder(bool enable) {
+    if (!WriteDword(L"ThumbnailReorder", enable ? 1 : 0)) {
+        wprintf(T(L"Impossible d'écrire le réglage ThumbnailReorder.\n",
+                  L"Unable to write the ThumbnailReorder setting.\n"));
+        return 2;
+    }
+    wprintf(T(L"OK : réordonnancement des miniatures par glisser-déposer %s (Windows 11 24H2+, miniatures adjacentes uniquement).\n",
+              L"OK: thumbnail drag-and-drop reordering %s (Windows 11 24H2+, adjacent thumbnails only).\n"),
+            enable ? T(L"activé", L"enabled") : T(L"désactivé", L"disabled"));
     return 0;
 }
 
@@ -1217,6 +1235,7 @@ void PrintUsage() {
         L"                                            choisit les icônes système à masquer\n"
         L"  TraySlim.exe notify on|off          active/désactive la notification d'échec\n"
         L"  TraySlim.exe compact on|off         réduit les boutons d'applications jusqu'aux icônes quand la barre est pleine\n"
+        L"  TraySlim.exe reorder on|off         réordonne les miniatures de la barre des tâches par glisser-déposer (Windows 11 24H2+)\n"
         L"  TraySlim.exe about                  informations sur l'application\n"
         L"  TraySlim.exe update-check           vérifie si une nouvelle version est publiée (opt-in)\n"
         L"  TraySlim.exe install|uninstall      installe dans LOCALAPPDATA/Programs (raccourci + clé Run) ou désinstalle\n"
@@ -1235,6 +1254,7 @@ void PrintUsage() {
         L"                                            chooses which system icons to hide\n"
         L"  TraySlim.exe notify on|off          enables/disables the failure notification\n"
         L"  TraySlim.exe compact on|off         shrinks application buttons down to icons as the taskbar fills\n"
+        L"  TraySlim.exe reorder on|off         reorders taskbar thumbnails by drag and drop (Windows 11 24H2+)\n"
         L"  TraySlim.exe about                  application information\n"
         L"  TraySlim.exe update-check           checks for a newer published version (opt-in)\n"
         L"  TraySlim.exe install|uninstall      installs to LOCALAPPDATA/Programs (shortcut + Run value) or uninstalls\n"
@@ -1336,6 +1356,15 @@ int ConMain(int argc, wchar_t** argv) {
         }
         if (value == L"off") {
             return CmdCompact(false);
+        }
+    }
+    if (cmd == L"reorder" && argc == 3) {
+        std::wstring value = argv[2];
+        if (value == L"on") {
+            return CmdReorder(true);
+        }
+        if (value == L"off") {
+            return CmdReorder(false);
         }
     }
     PrintUsage();

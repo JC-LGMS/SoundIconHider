@@ -20,6 +20,28 @@ All dates are in YYYY-MM-DD format.
 - ⚠️ **Width (480 DIP)**: window widened to fit the icon pictograms; long log lines wrap.
 - ⚠️ **Help tooltip**: the "?" next to Install uses the standard Windows tooltip control (light background even with the application's dark theme) and appears on hover; the button's accessible text is defined for screen readers.
 - ⚠️ **Adaptive taskbar**: fixed bounds 32–180 DIP (label hidden below 48 DIP), active only when hiding is enabled (`on`), not tested on a vertical or secondary taskbar (multi-monitor); the Windows "..." menu is still used when all buttons are at 32 DIP.
+- ⚠️ **Thumbnail reordering**: Windows 11 24H2+ only, XAML path (`Taskbar.dll` 10.0.10011.16384, `Taskbar.View.dll` 2610.27000.0, `comctl32!DPA_GetPtr`); adjacent thumbnails only, order not kept across an explorer or Windows restart, vertical/secondary taskbars untested; a missing or ambiguous signature leaves reordering inactive without preventing masking.
+
+## 2026-12-23 — Version 1.4.5: taskbar thumbnail reordering
+
+### ⚠️ Errors and issues
+
+- ⚠️ **Windows 11 24H2+ only**: targets the taskbar XAML path (hooks in `Taskbar.dll`, `Taskbar.View.dll` and `comctl32!DPA_GetPtr`); neither Windows 10 nor the legacy taskbar is supported. On an unsupported version, reordering has no effect (logged).
+- ⚠️ **Adjacent thumbnails only**: only dropping a thumbnail onto one of its two neighbours swaps the applications; a drop further away is ignored; the chosen order is not kept across an explorer or Windows restart.
+- ⚠️ **Version dependency**: unique byte signatures in `Taskbar.dll` 10.0.10011.16384 and `Taskbar.View.dll` 2610.27000.0; a Windows update may require updating them. A missing or ambiguous signature does not prevent icon masking; reordering stays inactive and the log reports it.
+- ⚠️ **Untested**: vertical or secondary (multi-monitor) taskbars, full Windows restart, another user account.
+
+### New features
+
+- **Taskbar thumbnail reordering** (`reorder on|off`, `ThumbnailReorder`, “Taskbar thumbnails” switch in the Masking card): drag and drop a thumbnail onto an adjacent thumbnail in the XAML list (Windows 11 24H2+) to swap the two applications in the group and reorder the taskbar buttons. Applied live without restarting explorer, independent from masking; order not kept across a restart. Adapted from the Windhawk mod “Taskbar Thumbnail Reorder” by m417z (GPL-3.0, attribution kept).
+- **Hooks**: `TaskItemThumbnail` constructor, `TaskGroup::Thumbnails`, `TaskItemFilter::IsTaskAllowed`, `CTaskListWnd::HandleExtendedUIClick`/`TaskInclusionChanged`, `CTaskListWnd::_GetTBGroupFromGroup`, `CTaskBtnGroup::GetGroupType`/`IndexOfTaskItem`, `CTaskGroup::GetNumItems`, vector `Size`/`GetAt` in `Taskbar.dll`; `DPA_GetPtr`/`DPA_DeletePtr`/`DPA_InsertPtr` in `comctl32.dll`; `HoverFlyoutModel::TargetItemKey`, `TaskItemThumbnailList::OnPointerMoved`, `FlyoutFrame::UpdateFlyoutPosition` in `Taskbar.View.dll`. WinUI 2 accessed through raw COM calls (`IItemsRepeater`, `IItemsSourceView`), without the C++/WinRT projection.
+- **UI and CLI**: fourth row and switch in the Masking card (enlarged window: minimum height 866 DIP, default height 916 DIP), `reorder on|off` command, “Thumbnails” line in `status`, `help` entry; live synchronisation with the payload through `ThumbnailReorder`.
+- **Documentation**: FR/EN README (feature, GUI/CLI parity, compatibility, limitations, credits/licence) and FR/EN CHANGELOG; `tools\smoke_test.ps1` extended (`ThumbnailReorder` backup/restore).
+
+### Tests
+
+- `build.cmd` OK; `test_log_classifier` (33 cases), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cases), `smoke_test.ps1` (53 checks) OK.
+- Real test on Windows 11: rebuilt payload loaded in a new explorer, hooks logged as installed in `Taskbar.dll`, `Taskbar.View.dll` and `comctl32!DPA_GetPtr`; `reorder on` then drag and drop of Outlook's first thumbnail onto the second: taskbar buttons swapped order, then reverse drag restored the order; `reorder off` and GUI switch toggle checked (`ThumbnailReorder -> 0/1` in the log); initial state restored (registry, installed agent and UI, explorer restarted, original Outlook order).
 
 ## 2026-12-23 — Version 1.4.4: keyboard-usable About panel
 

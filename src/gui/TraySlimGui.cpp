@@ -74,12 +74,13 @@ constexpr int kIdLogClear = 116;
 constexpr int kIdNotify = 117;
 constexpr int kIdInstallHelp = 118;
 constexpr int kIdCompact = 119;
+constexpr int kIdReorder = 120;
 constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/TraySlim";
 constexpr wchar_t kAboutClass[] = L"TraySlimAbout";
 constexpr size_t kMaxLogLines = 250;
 constexpr int kWindowWidth = 480;
-constexpr int kMinHeight = 810;
-constexpr int kDefaultHeight = 860;
+constexpr int kMinHeight = 866;
+constexpr int kDefaultHeight = 916;
 
 constexpr wchar_t kPersonalizeKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -141,6 +142,7 @@ struct App {
     HWND iconBattery = nullptr;
     HWND notify = nullptr;
     HWND compact = nullptr;
+    HWND reorder = nullptr;
     HWND about = nullptr;
     HWND install = nullptr;
     HWND installHelp = nullptr;
@@ -172,6 +174,7 @@ struct App {
     bool autostartWanted = false;
     bool notifyWanted = true;
     bool taskbarCompactWanted = false;
+    bool thumbnailReorderWanted = false;
     DWORD hideIcons = 1;
     bool minimized = false;
     unsigned minimizedTicks = 0;
@@ -256,6 +259,7 @@ struct LayoutRects {
     RECT iconBatteryButton{};
     RECT notifyButton{};
     RECT compactButton{};
+    RECT reorderButton{};
     RECT aboutButton{};
     RECT installButton{};
     RECT installHelpButton{};
@@ -1112,10 +1116,10 @@ LayoutRects ComputeLayout(int width, int height) {
 
     const int optionRowH = Px(56);
     // Carte Masquage : activation + choix des icônes + réduction de la barre
-    // des tâches.
+    // des tâches + réordonnancement des miniatures.
     const int mainRowH = Px(74);
     layout.main = {margin, y, margin + cardW,
-                   y + 2 * mainRowH + optionRowH};
+                   y + 2 * mainRowH + 2 * optionRowH};
     y = layout.main.bottom + gap;
     // Carte Démarrage et alertes : démarrage Windows + notification d'échec.
     layout.startup = {margin, y, margin + cardW, y + 2 * optionRowH};
@@ -1163,6 +1167,13 @@ LayoutRects ComputeLayout(int width, int height) {
         layout.main.right - Px(10),
         layout.main.top + 2 * mainRowH + (optionRowH - buttonH) / 2 +
             buttonH};
+    layout.reorderButton = {
+        layout.main.right - Px(10) - buttonW,
+        layout.main.top + 2 * mainRowH + optionRowH +
+            (optionRowH - buttonH) / 2,
+        layout.main.right - Px(10),
+        layout.main.top + 2 * mainRowH + optionRowH +
+            (optionRowH - buttonH) / 2 + buttonH};
 
     const int segW = Px(56);
     const int segH = Px(28);
@@ -1266,6 +1277,7 @@ void PaintWindow(HWND hwnd) {
     }
     DrawCardSeparator(mem, layout.main, layout.main.top + Px(74));
     DrawCardSeparator(mem, layout.main, layout.main.top + 2 * Px(74));
+    DrawCardSeparator(mem, layout.main, layout.main.top + 2 * Px(74) + Px(56));
     DrawCardSeparator(mem, layout.startup, layout.startup.top + Px(56));
     DrawCardSeparator(mem, layout.appearance, layout.appearance.top + Px(56));
 
@@ -1318,6 +1330,21 @@ void PaintWindow(HWND hwnd) {
     DrawLabel(mem,
               T(L"Réduit les applications jusqu'aux icônes si la barre est pleine.",
                 L"Shrinks applications to icons when the taskbar is full."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
+
+    // Quatrième ligne de la carte Masquage : réordonnancement des miniatures.
+    const int reorderTop = layout.main.top + 2 * Px(74) + Px(56);
+    const int reorderTextRight = layout.reorderButton.left - Px(8);
+    r = {contentLeft, reorderTop + Px(6), reorderTextRight,
+         reorderTop + Px(29)};
+    DrawLabel(mem, T(L"Miniatures de la barre des tâches",
+                     L"Taskbar thumbnails"),
+              r, g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, reorderTop + Px(28), reorderTextRight,
+         reorderTop + Px(48)};
+    DrawLabel(mem,
+              T(L"Glisser-déposer entre miniatures adjacentes (24H2+).",
+                L"Drag and drop between adjacent thumbnails (24H2+)."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
     // Carte Démarrage et alertes : deux lignes.
@@ -1548,6 +1575,12 @@ void Refresh() {
             InvalidateRect(g.compact, nullptr, TRUE);
             InvalidateRect(g.window, nullptr, FALSE);
         }
+        const bool reorder = ReadDword(L"ThumbnailReorder", 0) != 0;
+        if (reorder != g.thumbnailReorderWanted) {
+            g.thumbnailReorderWanted = reorder;
+            InvalidateRect(g.reorder, nullptr, TRUE);
+            InvalidateRect(g.window, nullptr, FALSE);
+        }
     }
 
     SetButtonText(
@@ -1589,6 +1622,12 @@ void Refresh() {
                           L"Taskbar: auto-shrink (enabled)")
                       : T(L"Barre des tâches : boutons par défaut (désactivé)",
                           L"Taskbar: default buttons (disabled)"));
+    SetButtonText(g.reorder,
+                  g.thumbnailReorderWanted
+                      ? T(L"Miniatures : réordonnancement (activé)",
+                          L"Thumbnails: reordering (enabled)")
+                      : T(L"Miniatures : ordre par défaut (désactivé)",
+                          L"Thumbnails: default order (disabled)"));
     SetButtonText(g.logClear,
                   T(L"Vider les journaux", L"Clear logs"));
 
@@ -1599,11 +1638,12 @@ void Refresh() {
 
     wchar_t keyBuf[256];
     _snwprintf_s(keyBuf, _TRUNCATE,
-                 L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu|%lu|%d|%d",
+                 L"%lu|%lu|%lu|%lu|%lu|%d|%d|%lu|%lu|%d|%d|%d",
                  status.enabled, status.pid, status.applied, status.hookPid,
                  status.hookEarly, status.agent ? 1 : 0, g.child ? 1 : 0,
                  ReadDword(L"Log"), g.hideIcons, g.notifyWanted ? 1 : 0,
-                 g.taskbarCompactWanted ? 1 : 0);
+                 g.taskbarCompactWanted ? 1 : 0,
+                 g.thumbnailReorderWanted ? 1 : 0);
     std::wstring key = keyBuf;
     if (key != g.lastStatusKey) {
         g.lastStatusKey = key;
@@ -1637,7 +1677,7 @@ void InvalidateAllButtons() {
     for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
                         g.themeDark, g.langAuto, g.langFr, g.langEn,
                         g.iconVolume, g.iconNetwork, g.iconBattery, g.notify,
-                        g.compact, g.about, g.install, g.installHelp,
+                        g.compact, g.reorder, g.about, g.install, g.installHelp,
                         g.logClear}) {
         if (button) {
             InvalidateRect(button, nullptr, TRUE);
@@ -1748,8 +1788,8 @@ void Layout(int width, int height) {
     if (!g.logAgent || !g.logPayload || !g.toggle || !g.autostart ||
         !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
         !g.langFr || !g.langEn || !g.iconVolume || !g.iconNetwork ||
-        !g.iconBattery || !g.notify || !g.compact || !g.about || !g.install ||
-        !g.installHelp || !g.logClear) {
+        !g.iconBattery || !g.notify || !g.compact || !g.reorder || !g.about ||
+        !g.install || !g.installHelp || !g.logClear) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
@@ -1757,19 +1797,19 @@ void Layout(int width, int height) {
                              g.themeLight,  g.themeDark,    g.langAuto,
                              g.langFr,      g.langEn,       g.iconVolume,
                              g.iconNetwork, g.iconBattery,  g.notify,
-                             g.compact,     g.about,        g.install,
-                             g.installHelp, g.logClear,     g.logAgent,
-                             g.logPayload};
+                             g.compact,     g.reorder,       g.about,
+                             g.install,     g.installHelp,   g.logClear,
+                             g.logAgent,    g.logPayload};
     const RECT rects[] = {layout.toggleButton,     layout.autoButton,
                           layout.themeAutoButton,  layout.themeLightButton,
                           layout.themeDarkButton,  layout.langAutoButton,
                           layout.langFrButton,     layout.langEnButton,
                           layout.iconVolumeButton, layout.iconNetworkButton,
                           layout.iconBatteryButton, layout.notifyButton,
-                          layout.compactButton,   layout.aboutButton,
-                          layout.installButton,   layout.installHelpButton,
-                          layout.logClearButton,  layout.logAgent,
-                          layout.logPayload};
+                          layout.compactButton,   layout.reorderButton,
+                          layout.aboutButton,     layout.installButton,
+                          layout.installHelpButton, layout.logClearButton,
+                          layout.logAgent,        layout.logPayload};
     const int controlCount = static_cast<int>(sizeof(controls) / sizeof(controls[0]));
     HDWP hdwp = BeginDeferWindowPos(controlCount);
     for (int i = 0; i < controlCount; ++i) {
@@ -2353,6 +2393,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCompact)), inst,
             nullptr);
+        g.thumbnailReorderWanted = ReadDword(L"ThumbnailReorder", 0) != 0;
+        g.reorder = CreateWindowExW(
+            0, L"BUTTON", T(L"Miniatures", L"Thumbnails"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdReorder)), inst,
+            nullptr);
         g.about = CreateWindowExW(
             0, L"BUTTON", T(L"À propos", L"About"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2376,7 +2422,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         for (HWND button : {g.toggle, g.autostart, g.themeAuto, g.themeLight,
                             g.themeDark, g.langAuto, g.langFr, g.langEn,
                             g.iconVolume, g.iconNetwork, g.iconBattery,
-                            g.notify, g.compact, g.about, g.install,
+                            g.notify, g.compact, g.reorder, g.about, g.install,
                             g.installHelp, g.logClear}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
@@ -2550,6 +2596,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                        disabled, focus);
             return TRUE;
         }
+        if (item->CtlID == kIdReorder) {
+            DrawSwitch(item->hDC, item->rcItem, g.thumbnailReorderWanted,
+                       disabled, focus);
+            return TRUE;
+        }
         if (item->CtlID == kIdAbout) {
             DrawActionButton(item->hDC, item->rcItem, T(L"À propos", L"About"),
                              false, focus, disabled);
@@ -2633,6 +2684,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g.taskbarCompactWanted = !g.taskbarCompactWanted;
             WriteDword(L"TaskbarCompact", g.taskbarCompactWanted ? 1 : 0);
             InvalidateRect(g.compact, nullptr, TRUE);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            Refresh();
+        } else if (LOWORD(wParam) == kIdReorder &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            g.thumbnailReorderWanted = !g.thumbnailReorderWanted;
+            WriteDword(L"ThumbnailReorder",
+                       g.thumbnailReorderWanted ? 1 : 0);
+            InvalidateRect(g.reorder, nullptr, TRUE);
             InvalidateRect(hwnd, nullptr, FALSE);
             Refresh();
         } else if (LOWORD(wParam) == kIdAbout &&

@@ -14,6 +14,10 @@
 // volume sont adaptées du mod Windhawk "Taskbar tray system icon tweaks" de
 // m417z (GPL-3.0) : https://github.com/ramensoftware/windhawk-mods
 //
+// Le réordonnancement des miniatures par glisser-déposer (voie XAML,
+// Windows 11 24H2+) est adapté du mod Windhawk "Taskbar Thumbnail Reorder" de
+// m417z (GPL-3.0) : https://github.com/ramensoftware/windhawk-mods
+//
 // Licence : GPL-3.0-or-later (voir LICENSE).
 
 #include <windows.h>
@@ -35,7 +39,9 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.h>
 
@@ -98,6 +104,8 @@ using trayslim::kIconBattery;
 using trayslim::kIconsDefault;
 constexpr wchar_t kTargetModule[] = L"SystemTray.dll";
 constexpr wchar_t kTaskbarModule[] = L"Taskbar.View.dll";
+constexpr wchar_t kTaskbarDllModule[] = L"Taskbar.dll";
+constexpr wchar_t kComctlModule[] = L"comctl32.dll";
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return trayslim::Tr(trayslim::ResolveLang(), fr, en);
@@ -900,6 +908,8 @@ using LdrRegisterDllNotification_t = LONG(NTAPI*)(ULONG, LdrDllNotificationCallb
 
 void HookSystemTray(HMODULE module, bool early);
 void HookTaskbarView(HMODULE module, bool early);
+void HookTaskbarDll(HMODULE module, bool early);
+void HookComctl32(HMODULE module);
 
 VOID NTAPI DllNotificationCallback(ULONG reason,
                                    const LDR_DLL_NOTIFICATION_DATA_T* data,
@@ -918,6 +928,10 @@ VOID NTAPI DllNotificationCallback(ULONG reason,
         HookSystemTray(static_cast<HMODULE>(data->Loaded.DllBase), true);
     } else if (_wcsicmp(moduleName.c_str(), kTaskbarModule) == 0) {
         HookTaskbarView(static_cast<HMODULE>(data->Loaded.DllBase), true);
+    } else if (_wcsicmp(moduleName.c_str(), kTaskbarDllModule) == 0) {
+        HookTaskbarDll(static_cast<HMODULE>(data->Loaded.DllBase), true);
+    } else if (_wcsicmp(moduleName.c_str(), kComctlModule) == 0) {
+        HookComctl32(static_cast<HMODULE>(data->Loaded.DllBase));
     }
 }
 
@@ -1466,7 +1480,1085 @@ void WINAPI UpdateVisualStatesHook(void* pThis) {
     }
 }
 
-void HookTaskbarView(HMODULE module, bool) {
+// ---------------------------------------------------------------------------
+// Réordonnancement des miniatures de la barre des tâches par glisser-déposer.
+// Voie XAML (Windows 11 24H2+ uniquement), adaptée du mod Windhawk
+// « Taskbar Thumbnail Reorder » de m417z (GPL-3.0) :
+// https://github.com/ramensoftware/windhawk-mods
+// ---------------------------------------------------------------------------
+// Signatures des fonctions ciblées (RVA dans les DLL de la build locale) :
+//   Taskbar.View.dll 2610.27000.0 :
+//     HoverFlyoutModel::TargetItemKey                     RVA 0x2DFBD8
+//     TaskItemThumbnailList::OnPointerMoved               RVA 0x19A660
+//     FlyoutFrame::UpdateFlyoutPosition                   RVA 0x2B2670
+//   Taskbar.dll :
+//     TaskItemThumbnail::TaskItemThumbnail (7 args)       RVA 0xC2340
+//     TaskGroup::Thumbnails                               RVA 0x2D48C
+//     CTaskGroup::GetNumItems                             RVA 0x686C0
+//     CTaskListWnd::_GetTBGroupFromGroup                  RVA 0x69E20
+//     CTaskBtnGroup::GetGroupType                         RVA 0x3CAF0
+//     CTaskBtnGroup::IndexOfTaskItem                      RVA 0x66E20
+//     CTaskListWnd::TaskInclusionChanged                  RVA 0x687A0
+//     TaskItemFilter::IsTaskAllowed                       RVA 0x68860
+//     CTaskListWnd::HandleExtendedUIClick                 RVA 0x168BA0
+//     IVector<...TaskItemThumbnail>::Size                 RVA 0xC73CC
+//     IVector<...TaskItemThumbnail>::GetAt                RVA 0x7B734
+constexpr BYTE kHoverFlyoutTargetItemKeySignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x7C, 0x24, 0x20, 0x55,
+    0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x8B, 0x05, 0x4F,
+};
+constexpr BYTE kTaskItemThumbnailListOnPointerMovedSignature[] = {
+    0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0xD3, 0x59, 0x79,
+    0x00, 0x48, 0x33, 0xC4, 0x48, 0x89, 0x44, 0x24, 0x30, 0x48, 0x89, 0x54,
+    0x24, 0x28, 0x48, 0x8D, 0x41, 0xD8,
+};
+constexpr BYTE kFlyoutFrameUpdateFlyoutPositionSignature[] = {
+    0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x70, 0x18, 0x48,
+    0x89, 0x78, 0x20, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+    0x48, 0x8D, 0xA8, 0xF8, 0xFE, 0xFF, 0xFF,
+};
+constexpr BYTE kTaskItemThumbnailCtorSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89,
+    0x4C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B, 0xF8, 0x48,
+    0x8B, 0xDA, 0x48, 0x8B, 0xF1,
+};
+constexpr BYTE kTaskGroupThumbnailsSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55,
+    0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xD9, 0x48, 0x81, 0xEC,
+    0xF0, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x91,
+};
+constexpr BYTE kTaskGroupGetNumItemsSignature[] = {
+    0x48, 0x8B, 0x51, 0x20, 0x33, 0xC0, 0x48, 0x85, 0xD2, 0x74, 0x02, 0x8B,
+    0x02, 0xC3,
+};
+constexpr BYTE kTaskListWndGetTBGroupFromGroupSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89,
+    0x74, 0x24, 0x20, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC,
+    0x20, 0x4D, 0x8B, 0xE0, 0x4C, 0x8B, 0xFA, 0x4C, 0x8B, 0xF1,
+};
+constexpr BYTE kTaskBtnGroupGetGroupTypeSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79,
+    0x20, 0x00, 0x48, 0x8B, 0xD9, 0x74, 0x0E, 0x8B, 0x43, 0x20,
+};
+constexpr BYTE kTaskBtnGroupIndexOfTaskItemSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89,
+    0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20,
+    0x48, 0x8B, 0x41, 0x18, 0x48, 0x83, 0xCF, 0xFF, 0x4C, 0x8B, 0xFA, 0x48,
+    0x8B, 0xE9, 0x48, 0x85,
+};
+constexpr BYTE kTaskListWndTaskInclusionChangedSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89,
+    0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xF2, 0x48,
+    0x8B, 0xE9, 0x48, 0x8B, 0x89, 0xC0, 0x01, 0x00, 0x00, 0x48, 0x8D, 0x15,
+};
+constexpr BYTE kTaskItemFilterIsTaskAllowedSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+    0xDA, 0x48, 0x8B, 0xF9, 0x48, 0x85, 0xD2, 0x74, 0x54, 0x48, 0x8B, 0x02,
+    0x48, 0x8B, 0xCA,
+};
+constexpr BYTE kTaskListWndHandleExtendedUIClickSignature[] = {
+    0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C,
+    0x24, 0xD1, 0x48, 0x81, 0xEC, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05,
+};
+constexpr BYTE kThumbnailVectorSizeSignature[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x10, 0x55, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC,
+    0x60, 0x48, 0x8B, 0x05, 0x60, 0xAC, 0x18, 0x00, 0x48, 0x33, 0xC4, 0x48,
+    0x89, 0x45, 0xF0,
+};
+constexpr BYTE kThumbnailVectorGetAtSignature[] = {
+    0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8B, 0xEC, 0x48, 0x83,
+    0xEC, 0x60, 0x48, 0x8B, 0x05, 0xF7, 0x68, 0x1D, 0x00, 0x48, 0x33, 0xC4,
+    0x48, 0x89, 0x45, 0xF8,
+};
+
+// IID WinUI 2 (MUX) : IItemsRepeater et IItemsSourceView. Le payload n'inclut
+// pas la projection WinUI 2 (~3,5 Mo d'en-têtes) : appels COM bruts.
+constexpr GUID kIidItemsRepeater = {
+    0x0BD894F2, 0xEDFC, 0x5DDF, {0xA1, 0x66, 0x2D, 0xB1, 0x4B, 0xBF, 0xDF, 0x35}};
+constexpr GUID kIidItemsSourceView = {
+    0xF7F802DE, 0xE79C, 0x5C5F, {0xAB, 0xF8, 0xCC, 0xBD, 0x48, 0x6B, 0x89, 0xD6}};
+// Slots vtable : IUnknown (0..2) + IInspectable (3..5) puis méthodes de
+// l'interface dans l'ordre de sa déclaration (Microsoft.UI.Xaml.Controls.0.h).
+constexpr size_t kItemsRepeaterSlotGetItemsSourceView = 8;
+constexpr size_t kItemsRepeaterSlotTryGetElement = 20;
+constexpr size_t kItemsSourceViewSlotGetCount = 6;
+
+// État registre (HKCU\Software\TraySlim\ThumbnailReorder) : 0 par défaut.
+std::atomic<bool> g_thumbnailReorder{false};
+
+// État des hooks de réordonnancement.
+std::atomic<bool> g_taskbarDllHooksDone{false};
+std::atomic<bool> g_taskbarDllHooksReady{false};
+std::mutex g_taskbarDllHooksMutex;
+std::atomic<bool> g_comctlHooksDone{false};
+std::atomic<bool> g_comctlHooksReady{false};
+std::mutex g_comctlHooksMutex;
+std::atomic<bool> g_taskbarViewReorderHooksDone{false};
+std::atomic<bool> g_taskbarViewReorderHooksReady{false};
+std::mutex g_taskbarViewReorderMutex;
+
+// Capture du DPA courant manipulé par CTaskBtnGroup::IndexOfTaskItem
+// (thread UI uniquement, via le hook comctl32!DPA_GetPtr).
+std::atomic<DWORD> g_getPtrCaptureForThreadId{0};
+void* g_getPtrLastHdpa = nullptr;
+using DpaGetPtr_t = void*(WINAPI*)(void*, INT_PTR);
+using DpaDeletePtr_t = void*(WINAPI*)(void*, int);
+using DpaInsertPtr_t = void*(WINAPI*)(void*, int, void*);
+DpaGetPtr_t g_dpaGetPtrOriginal = nullptr;
+DpaDeletePtr_t g_dpaDeletePtr = nullptr;
+DpaInsertPtr_t g_dpaInsertPtr = nullptr;
+
+struct DpaHeader {
+    int cpItems;
+    void** pArray;
+    HANDLE hHeap;
+    int cpCapacity;
+    int cpGrow;
+};
+
+// Correspondance miniature XAML -> (groupe de tâches, tâche).
+struct ThumbnailTaskItemMapping {
+    winrt::weak_ref<IInspectable> thumbnail;
+    void* taskGroup = nullptr;
+    void* taskItem = nullptr;
+};
+std::vector<ThumbnailTaskItemMapping> g_thumbnailTaskItemMapping;
+winrt::weak_ref<IInspectable> g_taskGroupThumbnails;
+
+// État XAML (thread UI de la barre des tâches uniquement).
+bool g_inHoverFlyoutModelTargetItemKey = false;
+bool g_reorderingXamlThumbnails = false;
+bool g_hasThumbnailAnimations = true;
+bool g_taskItemFilterDisallowAll = false;
+DWORD g_taskInclusionChangeLastTickCount = 0;
+
+// Adresses résolues dans Taskbar.dll (hooks et appels directs).
+void* g_taskListUiVtable = nullptr;
+using TaskItemThumbnailCtor_t = void*(WINAPI*)(void*, void*, void*, void*, void*, void*, bool);
+using TaskGroupThumbnails_t = void*(WINAPI*)(void*, void*);
+using TaskListWndHandleExtendedUIClick_t = HRESULT(WINAPI*)(void*, void*, void*, void*);
+using TaskItemFilterIsTaskAllowed_t = bool(WINAPI*)(void*, void*);
+using TaskGroupGetNumItems_t = int(WINAPI*)(void*);
+using TaskListWndGetTBGroupFromGroup_t = void*(WINAPI*)(void*, void*, int*);
+using TaskBtnGroupGetGroupType_t = int(WINAPI*)(void*);
+using TaskBtnGroupIndexOfTaskItem_t = int(WINAPI*)(void*, void*);
+using TaskListWndTaskInclusionChanged_t = HRESULT(WINAPI*)(void*, void*, void*);
+using ThumbnailVectorSize_t = int(WINAPI*)(void*);
+using ThumbnailVectorGetAt_t = void*(WINAPI*)(void*, void**, int);
+TaskItemThumbnailCtor_t g_taskItemThumbnailCtorOriginal = nullptr;
+TaskGroupThumbnails_t g_taskGroupThumbnailsOriginal = nullptr;
+TaskListWndHandleExtendedUIClick_t g_handleExtendedUIClickOriginal = nullptr;
+TaskItemFilterIsTaskAllowed_t g_isTaskAllowedOriginal = nullptr;
+TaskGroupGetNumItems_t g_taskGroupGetNumItems = nullptr;
+TaskListWndGetTBGroupFromGroup_t g_getTBGroupFromGroup = nullptr;
+TaskBtnGroupGetGroupType_t g_getGroupType = nullptr;
+TaskBtnGroupIndexOfTaskItem_t g_indexOfTaskItem = nullptr;
+TaskListWndTaskInclusionChanged_t g_taskInclusionChanged = nullptr;
+ThumbnailVectorSize_t g_thumbnailVectorSize = nullptr;
+ThumbnailVectorGetAt_t g_thumbnailVectorGetAt = nullptr;
+
+// Hooks Taskbar.View.dll.
+using HoverFlyoutModelTargetItemKey_t = void(WINAPI*)(void*, void*);
+using TaskItemThumbnailListOnPointerMoved_t = int(WINAPI*)(void*, void*);
+using FlyoutFrameUpdateFlyoutPosition_t = void(WINAPI*)(void*);
+HoverFlyoutModelTargetItemKey_t g_hoverFlyoutTargetItemKeyOriginal = nullptr;
+TaskItemThumbnailListOnPointerMoved_t g_onPointerMovedOriginal = nullptr;
+FlyoutFrameUpdateFlyoutPosition_t g_updateFlyoutPositionOriginal = nullptr;
+
+struct ComUnknownGuard {
+    void* ptr;
+    ~ComUnknownGuard() {
+        if (ptr) {
+            reinterpret_cast<IUnknown*>(ptr)->Release();
+        }
+    }
+};
+
+bool InstallReorderHook(BYTE* target, LPVOID detour, LPVOID* original,
+                        const wchar_t* name) {
+    MH_STATUS status = MH_CreateHook(target, detour, original);
+    if (status != MH_OK) {
+        QueueLog(T(L"MH_CreateHook %s a échoué: %d",
+                   L"MH_CreateHook %s failed: %d"),
+                 name, static_cast<int>(status));
+        return false;
+    }
+    status = MH_EnableHook(target);
+    if (status != MH_OK) {
+        MH_RemoveHook(target);
+        QueueLog(T(L"MH_EnableHook %s a échoué: %d",
+                   L"MH_EnableHook %s failed: %d"),
+                 name, static_cast<int>(status));
+        return false;
+    }
+    return true;
+}
+
+// RtlQueryFeatureConfiguration(60511437) : animations des miniatures. Comme
+// dans le mod, l'absence de configuration (défaut) vaut activé ; le
+// contournement de FlyoutFrame::UpdateFlyoutPosition ne sert que si la
+// fonctionnalité est explicitement désactivée.
+bool QueryThumbnailAnimationsFeature() {
+    constexpr UINT32 kThumbnailAnimationsFeature = 60511437;
+#pragma pack(push, 1)
+    struct RtlFeatureConfiguration {
+        unsigned int featureId;
+        unsigned __int32 group : 4;
+        unsigned __int32 enabledState : 2;
+        unsigned __int32 enabledStateOptions : 1;
+        unsigned __int32 unused1 : 1;
+        unsigned __int32 variant : 6;
+        unsigned __int32 variantPayloadKind : 2;
+        unsigned __int32 unused2 : 16;
+        unsigned int payload;
+    };
+#pragma pack(pop)
+    using RtlQueryFeatureConfiguration_t =
+        int(NTAPI*)(UINT32, int, INT64*, RtlFeatureConfiguration*);
+    static RtlQueryFeatureConfiguration_t query = []() {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll ? reinterpret_cast<RtlQueryFeatureConfiguration_t>(
+                           GetProcAddress(ntdll, "RtlQueryFeatureConfiguration"))
+                     : nullptr;
+    }();
+    if (!query) {
+        return true;
+    }
+    RtlFeatureConfiguration feature{};
+    INT64 changeStamp = 0;
+    const HRESULT hr = static_cast<HRESULT>(
+        query(kThumbnailAnimationsFeature, 1, &changeStamp, &feature));
+    if (SUCCEEDED(hr)) {
+        if (feature.enabledState == 1) {  // désactivée
+            return false;
+        }
+        if (feature.enabledState == 2) {  // activée
+            return true;
+        }
+    }
+    return true;
+}
+
+bool LookupThumbnailTaskItem(void* thumbnailPtr, void** taskItem,
+                             void** taskGroup) {
+    for (const auto& item : g_thumbnailTaskItemMapping) {
+        auto thumbnail = item.thumbnail.get();
+        if (!thumbnail) {
+            continue;
+        }
+        if (winrt::get_abi(thumbnail) == thumbnailPtr) {
+            *taskItem = item.taskItem;
+            *taskGroup = item.taskGroup;
+            return true;
+        }
+    }
+    return false;
+}
+
+void AddTaskItemThumbnailMapping(IInspectable const& thumbnail,
+                                 void* taskGroup,
+                                 void* taskItem) {
+    g_thumbnailTaskItemMapping.erase(
+        std::remove_if(g_thumbnailTaskItemMapping.begin(),
+                       g_thumbnailTaskItemMapping.end(),
+                       [&](const ThumbnailTaskItemMapping& item) {
+                           auto existing = item.thumbnail.get();
+                           if (!existing) {
+                               return true;
+                           }
+                           if (winrt::get_abi(existing) ==
+                               winrt::get_abi(thumbnail)) {
+                               return true;
+                           }
+                           return item.taskGroup == taskGroup &&
+                                  item.taskItem == taskItem;
+                       }),
+        g_thumbnailTaskItemMapping.end());
+    ThumbnailTaskItemMapping entry;
+    entry.thumbnail = winrt::make_weak(thumbnail);
+    entry.taskGroup = taskGroup;
+    entry.taskItem = taskItem;
+    g_thumbnailTaskItemMapping.push_back(std::move(entry));
+}
+
+void* WINAPI TaskItemThumbnailCtorHook(void* pThis, void* taskItemRef,
+                                       void* taskGroup, void* taskItem,
+                                       void* taskListUi, void* imagingFactory,
+                                       bool flag) {
+    void* result = g_taskItemThumbnailCtorOriginal(
+        pThis, taskItemRef, taskGroup, taskItem, taskListUi, imagingFactory,
+        flag);
+    if (g_taskbarDllHooksReady.load() && g_thumbnailReorder.load() &&
+        result) {
+        try {
+            // L'inner IUnknown composable est à result + 2 pointeurs (0x10).
+            IInspectable obj = nullptr;
+            reinterpret_cast<IUnknown*>(static_cast<BYTE*>(result) +
+                                        2 * sizeof(void*))
+                ->QueryInterface(winrt::guid_of<IInspectable>(),
+                                 winrt::put_abi(obj));
+            if (obj) {
+                AddTaskItemThumbnailMapping(obj, taskGroup, taskItem);
+            }
+        } catch (...) {
+        }
+    }
+    return result;
+}
+
+void* WINAPI TaskGroupThumbnailsHook(void* pThis, void* sret) {
+    void* result = g_taskGroupThumbnailsOriginal(pThis, sret);
+    if (g_taskbarDllHooksReady.load() && g_thumbnailReorder.load() &&
+        g_inHoverFlyoutModelTargetItemKey && result) {
+        try {
+            IInspectable obj = nullptr;
+            IUnknown* vector = *static_cast<IUnknown**>(result);
+            if (vector) {
+                vector->QueryInterface(winrt::guid_of<IInspectable>(),
+                                       winrt::put_abi(obj));
+            }
+            if (obj) {
+                const bool assign = [&]() {
+                    auto current = g_taskGroupThumbnails.get();
+                    return !current || winrt::get_abi(current) !=
+                                            winrt::get_abi(obj);
+                }();
+                if (assign) {
+                    g_taskGroupThumbnails = winrt::make_weak(obj);
+                    g_thumbnailTaskItemMapping.erase(
+                        std::remove_if(
+                            g_thumbnailTaskItemMapping.begin(),
+                            g_thumbnailTaskItemMapping.end(),
+                            [](const ThumbnailTaskItemMapping& item) {
+                                return !item.thumbnail.get();
+                            }),
+                        g_thumbnailTaskItemMapping.end());
+                }
+            }
+        } catch (...) {
+        }
+    }
+    return result;
+}
+
+bool WINAPI TaskItemFilterIsTaskAllowedHook(void* pThis, void* taskItem) {
+    if (g_taskbarDllHooksReady.load() && g_taskItemFilterDisallowAll) {
+        return false;
+    }
+    return g_isTaskAllowedOriginal(pThis, taskItem);
+}
+
+HRESULT WINAPI HandleExtendedUIClickHook(void* pThis, void* taskGroup,
+                                         void* taskItem, void* launcherOptions) {
+    if (g_taskbarDllHooksReady.load() && g_reorderingXamlThumbnails) {
+        g_reorderingXamlThumbnails = false;
+        return S_OK;
+    }
+    return g_handleExtendedUIClickOriginal(pThis, taskGroup, taskItem,
+                                           launcherOptions);
+}
+
+void* WINAPI DpaGetPtrHook(void* hdpa, INT_PTR index) {
+    if (g_getPtrCaptureForThreadId.load() == GetCurrentThreadId()) {
+        g_getPtrLastHdpa = hdpa;
+    }
+    return g_dpaGetPtrOriginal(hdpa, index);
+}
+
+DpaHeader* GetTaskItemsArray(void* taskGroup) {
+    if (!taskGroup || !g_taskGroupGetNumItems) {
+        return nullptr;
+    }
+    // CTaskGroup::GetNumItems se réduit à lire l'entier pointé par le champ
+    // taskItemsArray (offset 0x20 dans CTaskGroup). En l'appelant sur un faux
+    // objet (tableau de pointeurs vers des entiers), on récupère l'offset du
+    // champ sous forme d'indice de pointeur.
+    static const size_t offset = []() -> size_t {
+        constexpr int kIntArraySize = 256;
+        int arrayOfInts[kIntArraySize];
+        int* arrayOfIntPtrs[kIntArraySize];
+        for (int i = 0; i < kIntArraySize; ++i) {
+            arrayOfInts[i] = i;
+            arrayOfIntPtrs[i] = &arrayOfInts[i];
+        }
+        return static_cast<size_t>(g_taskGroupGetNumItems(arrayOfIntPtrs));
+    }();
+    return static_cast<DpaHeader*>(
+        reinterpret_cast<void**>(taskGroup)[offset]);
+}
+
+// Retrouve le sous-objet ITaskListUI dans CTaskListWnd en cherchant le pointeur
+// de vtable (CTaskListWnd::vftable{for ITaskListUI}) dans l'objet.
+void* QueryTaskListUiViaVtable(void* taskListWnd) {
+    if (!taskListWnd || !g_taskListUiVtable) {
+        return nullptr;
+    }
+    for (size_t i = 0; i < 32; ++i) {
+        void** slot = static_cast<void**>(taskListWnd) + i;
+        if (*slot == g_taskListUiVtable) {
+            return slot;
+        }
+    }
+    return nullptr;
+}
+
+bool MoveTaskInTaskList(HWND hTaskListWnd, void* pTaskListWnd,
+                        void* taskGroup, void* taskItemFrom, void* taskItemTo,
+                        const std::vector<void*>& taskItemsToReposition) {
+    if (!g_getTBGroupFromGroup || !g_getGroupType || !g_indexOfTaskItem ||
+        !g_taskInclusionChanged || !g_dpaDeletePtr || !g_dpaInsertPtr) {
+        return false;
+    }
+    void* taskBtnGroup =
+        g_getTBGroupFromGroup(pTaskListWnd, taskGroup, nullptr);
+    if (!taskBtnGroup) {
+        return false;
+    }
+    const int groupType = g_getGroupType(taskBtnGroup);
+    if (groupType != 1 && groupType != 3) {
+        return false;
+    }
+    void* pThisTaskListUi = QueryTaskListUiViaVtable(pTaskListWnd);
+    if (!pThisTaskListUi) {
+        Log(L"MoveTaskInTaskList: ITaskListUI introuvable (taskListWnd=%p)",
+            pTaskListWnd);
+        return false;
+    }
+
+    g_getPtrLastHdpa = nullptr;
+    g_getPtrCaptureForThreadId.store(GetCurrentThreadId());
+    const int indexFrom = g_indexOfTaskItem(taskBtnGroup, taskItemFrom);
+    g_getPtrCaptureForThreadId.store(0);
+    if (indexFrom == -1) {
+        return false;
+    }
+    DpaHeader* buttonsArray = static_cast<DpaHeader*>(g_getPtrLastHdpa);
+    if (!buttonsArray) {
+        return false;
+    }
+    g_getPtrLastHdpa = nullptr;
+
+    g_getPtrCaptureForThreadId.store(GetCurrentThreadId());
+    const int indexTo = g_indexOfTaskItem(taskBtnGroup, taskItemTo);
+    g_getPtrCaptureForThreadId.store(0);
+    if (indexTo == -1) {
+        return false;
+    }
+    if (static_cast<DpaHeader*>(g_getPtrLastHdpa) != buttonsArray) {
+        return false;
+    }
+
+    void* button = g_dpaDeletePtr(buttonsArray, indexFrom);
+    if (!button) {
+        return false;
+    }
+    g_dpaInsertPtr(buttonsArray, indexTo, button);
+
+    g_taskInclusionChangeLastTickCount = GetTickCount();
+
+    HWND hThumbnailWnd = GetCapture();
+    if (hThumbnailWnd) {
+        wchar_t className[32];
+        if (GetClassNameW(hThumbnailWnd, className, 32) == 0 ||
+            _wcsicmp(className, L"TaskListThumbnailWnd") != 0) {
+            hThumbnailWnd = nullptr;
+        }
+    }
+    if (hThumbnailWnd) {
+        SendMessageW(hThumbnailWnd, WM_SETREDRAW, FALSE, 0);
+    }
+
+    // Retire puis réinsère chaque tâche décalée avec TaskItemFilter bloqué,
+    // pour que Windows recalcule leur position sans toucher à la miniature
+    // glissée (qui garde son état « Pressed »).
+    g_taskItemFilterDisallowAll = true;
+    for (void* taskItem : taskItemsToReposition) {
+        g_taskInclusionChanged(pThisTaskListUi, taskGroup, taskItem);
+    }
+    g_taskItemFilterDisallowAll = false;
+    for (void* taskItem : taskItemsToReposition) {
+        g_taskInclusionChanged(pThisTaskListUi, taskGroup, taskItem);
+    }
+
+    if (hThumbnailWnd) {
+        SendMessageW(hThumbnailWnd, WM_SETREDRAW, TRUE, 0);
+        RedrawWindow(hThumbnailWnd, nullptr, nullptr,
+                     RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+    (void)hTaskListWnd;
+    return true;
+}
+
+struct TaskbarEnumContext {
+    void* taskGroup;
+    void* taskItemFrom;
+    void* taskItemTo;
+    const std::vector<void*>* taskItemsToReposition;
+};
+
+BOOL CALLBACK EnumTaskbarWindowsProc(HWND hWnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<TaskbarEnumContext*>(lParam);
+    wchar_t className[32];
+    if (GetClassNameW(hWnd, className, 32) == 0) {
+        return TRUE;
+    }
+    bool secondary;
+    if (_wcsicmp(className, L"Shell_TrayWnd") == 0) {
+        secondary = false;
+    } else if (_wcsicmp(className, L"Shell_SecondaryTrayWnd") == 0) {
+        secondary = true;
+    } else {
+        return TRUE;
+    }
+    const HWND hTaskSwWnd =
+        secondary ? FindWindowExW(hWnd, nullptr, L"WorkerW", nullptr)
+                  : static_cast<HWND>(GetPropW(hWnd, L"TaskbandHWND"));
+    if (!hTaskSwWnd) {
+        return TRUE;
+    }
+    const HWND hTaskListWnd =
+        FindWindowExW(hTaskSwWnd, nullptr, L"MSTaskListWClass", nullptr);
+    if (!hTaskListWnd) {
+        return TRUE;
+    }
+    void* pTaskListWnd =
+        reinterpret_cast<void*>(GetWindowLongPtrW(hTaskListWnd, 0));
+    if (!pTaskListWnd) {
+        return TRUE;
+    }
+    if (!MoveTaskInTaskList(hTaskListWnd, pTaskListWnd, ctx->taskGroup,
+                            ctx->taskItemFrom, ctx->taskItemTo,
+                            *ctx->taskItemsToReposition)) {
+        Log(L"MoveTaskInTaskList: échec (taskbar=%p)", hTaskListWnd);
+    }
+    return TRUE;
+}
+
+bool MoveTaskInGroup(void* taskGroup, void* taskItemFrom, void* taskItemTo,
+                     const std::vector<void*>& taskItemsToReposition) {
+    DpaHeader* taskItemsArray = GetTaskItemsArray(taskGroup);
+    if (!taskItemsArray) {
+        return false;
+    }
+    const int taskItemsCount = taskItemsArray->cpItems;
+    void** taskItems = taskItemsArray->pArray;
+    if (!taskItems || taskItemsCount <= 0) {
+        return false;
+    }
+    int indexFrom = -1;
+    int indexTo = -1;
+    for (int i = 0; i < taskItemsCount; ++i) {
+        if (taskItems[i] == taskItemFrom) {
+            indexFrom = i;
+            break;
+        }
+    }
+    if (indexFrom == -1) {
+        return false;
+    }
+    for (int i = 0; i < taskItemsCount; ++i) {
+        if (taskItems[i] == taskItemTo) {
+            indexTo = i;
+            break;
+        }
+    }
+    if (indexTo == -1) {
+        return false;
+    }
+    void* temp = taskItems[indexFrom];
+    if (indexFrom < indexTo) {
+        memmove(&taskItems[indexFrom], &taskItems[indexFrom + 1],
+                (indexTo - indexFrom) * sizeof(void*));
+    } else {
+        memmove(&taskItems[indexTo + 1], &taskItems[indexTo],
+                (indexFrom - indexTo) * sizeof(void*));
+    }
+    taskItems[indexTo] = temp;
+
+    TaskbarEnumContext ctx{
+        taskGroup, taskItemFrom, taskItemTo, &taskItemsToReposition};
+    EnumThreadWindows(GetCurrentThreadId(), &EnumTaskbarWindowsProc,
+                      reinterpret_cast<LPARAM>(&ctx));
+    return true;
+}
+
+void MoveItemsFromXAMLThumbnail(int indexFrom, int indexTo) {
+    const int diff = indexFrom - indexTo;
+    if (diff != 1 && diff != -1) {
+        return;  // Miniatures adjacentes uniquement.
+    }
+    try {
+        auto thumbnails = g_taskGroupThumbnails.get();
+        if (!thumbnails) {
+            return;
+        }
+        void* thumbnailsPtr = winrt::get_abi(thumbnails);
+        if (!g_thumbnailVectorSize || !g_thumbnailVectorGetAt) {
+            return;
+        }
+        const int thumbnailsSize = g_thumbnailVectorSize(&thumbnailsPtr);
+        if (indexFrom < 0 || indexFrom >= thumbnailsSize || indexTo < 0 ||
+            indexTo >= thumbnailsSize) {
+            return;
+        }
+
+        void* fromRaw = nullptr;
+        g_thumbnailVectorGetAt(&thumbnailsPtr, &fromRaw, indexFrom);
+        if (!fromRaw) {
+            return;
+        }
+        void* taskItemFrom = nullptr;
+        void* taskGroupFrom = nullptr;
+        const bool fromOk =
+            LookupThumbnailTaskItem(fromRaw, &taskItemFrom, &taskGroupFrom);
+        reinterpret_cast<IUnknown*>(fromRaw)->Release();
+        if (!fromOk) {
+            Log(L"MoveItemsFromXAMLThumbnail: correspondance source absente");
+            return;
+        }
+
+        void* toRaw = nullptr;
+        g_thumbnailVectorGetAt(&thumbnailsPtr, &toRaw, indexTo);
+        if (!toRaw) {
+            return;
+        }
+        void* taskItemTo = nullptr;
+        void* taskGroupTo = nullptr;
+        const bool toOk =
+            LookupThumbnailTaskItem(toRaw, &taskItemTo, &taskGroupTo);
+        reinterpret_cast<IUnknown*>(toRaw)->Release();
+        if (!toOk || taskGroupFrom != taskGroupTo) {
+            return;
+        }
+
+        std::vector<void*> taskItemsToReposition;
+        const int step = indexFrom < indexTo ? 1 : -1;
+        for (int i = indexFrom + step; i != indexTo + step; i += step) {
+            void* raw = nullptr;
+            g_thumbnailVectorGetAt(&thumbnailsPtr, &raw, i);
+            if (!raw) {
+                return;
+            }
+            void* taskItem = nullptr;
+            void* taskGroup = nullptr;
+            const bool ok = LookupThumbnailTaskItem(raw, &taskItem, &taskGroup);
+            reinterpret_cast<IUnknown*>(raw)->Release();
+            if (!ok || taskGroup != taskGroupFrom) {
+                return;
+            }
+            taskItemsToReposition.push_back(taskItem);
+        }
+
+        if (!MoveTaskInGroup(taskGroupFrom, taskItemFrom, taskItemTo,
+                             taskItemsToReposition)) {
+            Log(L"MoveItemsFromXAMLThumbnail: MoveTaskInGroup a échoué");
+        }
+    } catch (...) {
+    }
+}
+
+bool IsPointerInsideElement(const UIElement& element,
+                            const Input::PointerRoutedEventArgs& args) {
+    auto pointerPos = args.GetCurrentPoint(element).Position();
+    const float width = element.RenderSize().Width;
+    const float height = element.RenderSize().Height;
+    return pointerPos.X >= 0 && pointerPos.X < width && pointerPos.Y >= 0 &&
+           pointerPos.Y < height;
+}
+
+void WINAPI HoverFlyoutModelTargetItemKeyHook(void* pThis, void* param1) {
+    if (!g_thumbnailReorder.load() || !g_taskbarViewReorderHooksReady.load()) {
+        g_hoverFlyoutTargetItemKeyOriginal(pThis, param1);
+        return;
+    }
+    g_inHoverFlyoutModelTargetItemKey = true;
+    struct Guard {
+        ~Guard() { g_inHoverFlyoutModelTargetItemKey = false; }
+    } guard;
+    g_hoverFlyoutTargetItemKeyOriginal(pThis, param1);
+}
+
+void WINAPI FlyoutFrameUpdateFlyoutPositionHook(void* pThis) {
+    if (!g_thumbnailReorder.load() || !g_taskbarViewReorderHooksReady.load()) {
+        g_reorderingXamlThumbnails = false;
+        g_updateFlyoutPositionOriginal(pThis);
+        return;
+    }
+    // Builds avec animations activées : pas besoin du contournement.
+    if (g_hasThumbnailAnimations) {
+        g_updateFlyoutPositionOriginal(pThis);
+        return;
+    }
+    // Saute l'appel tant que le réordonnancement est en cours (capture souris
+    // active), sinon le flyout des miniatures peut sortir de l'écran.
+    if (g_reorderingXamlThumbnails) {
+        if (GetCapture()) {
+            return;
+        }
+        g_reorderingXamlThumbnails = false;
+    }
+    g_updateFlyoutPositionOriginal(pThis);
+}
+
+int WINAPI TaskItemThumbnailListOnPointerMovedHook(void* pThis, void* pArgs) {
+    auto callOriginal = [&]() {
+        return g_onPointerMovedOriginal(pThis, pArgs);
+    };
+    if (!g_thumbnailReorder.load() ||
+        !g_taskbarViewReorderHooksReady.load() ||
+        !g_taskbarDllHooksReady.load() || !g_comctlHooksReady.load()) {
+        g_reorderingXamlThumbnails = false;
+        return callOriginal();
+    }
+    if (!GetCapture()) {
+        g_reorderingXamlThumbnails = false;
+        return callOriginal();
+    }
+    if (GetTickCount() - g_taskInclusionChangeLastTickCount <= 60) {
+        return callOriginal();
+    }
+    try {
+        [&]() {
+            FrameworkElement element = nullptr;
+            reinterpret_cast<IUnknown*>(pThis)->QueryInterface(
+                winrt::guid_of<FrameworkElement>(), winrt::put_abi(element));
+            if (!element) {
+                return;
+            }
+            const auto className = winrt::get_class_name(element);
+            FrameworkElement repeaterElement = nullptr;
+            if (className == L"Taskbar.TaskItemThumbnailList") {
+                repeaterElement = FindChildByName(
+                    element, L"TaskItemThumbnailListRepeater");
+            } else if (className ==
+                       L"Taskbar.TaskItemThumbnailScrollableList") {
+                FrameworkElement child = element;
+                if ((child = FindChildByName(
+                         child,
+                         L"TaskItemThumbnailScrollableListScrollViewer")) &&
+                    (child = FindChildByName(child, L"Root")) &&
+                    (child = FindChildByClassName(
+                         child, L"Windows.UI.Xaml.Controls.Grid")) &&
+                    (child = FindChildByName(child, L"ScrollContentPresenter")) &&
+                    (child = FindChildByName(
+                         child, L"TaskItemThumbnailListRepeater"))) {
+                    repeaterElement = child;
+                }
+            } else {
+                return;
+            }
+            if (!repeaterElement) {
+                return;
+            }
+            void* repeater = nullptr;
+            if (FAILED(reinterpret_cast<IUnknown*>(
+                           winrt::get_abi(repeaterElement))
+                           ->QueryInterface(kIidItemsRepeater, &repeater)) ||
+                !repeater) {
+                return;
+            }
+            ComUnknownGuard repeaterGuard{repeater};
+            void** repeaterVtbl = *reinterpret_cast<void***>(repeater);
+            auto getItemsSourceView =
+                reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(void*, void**)>(
+                    repeaterVtbl[kItemsRepeaterSlotGetItemsSourceView]);
+            void* sourceView = nullptr;
+            if (FAILED(getItemsSourceView(repeater, &sourceView)) ||
+                !sourceView) {
+                return;
+            }
+            ComUnknownGuard sourceViewGuard{sourceView};
+            void** sourceViewVtbl = *reinterpret_cast<void***>(sourceView);
+            auto getCount =
+                reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(void*, int32_t*)>(
+                    sourceViewVtbl[kItemsSourceViewSlotGetCount]);
+            int32_t count = 0;
+            if (FAILED(getCount(sourceView, &count)) || count <= 0) {
+                return;
+            }
+            Input::PointerRoutedEventArgs args = nullptr;
+            if (pArgs) {
+                reinterpret_cast<IUnknown*>(pArgs)->QueryInterface(
+                    winrt::guid_of<Input::PointerRoutedEventArgs>(),
+                    winrt::put_abi(args));
+            }
+            if (!args) {
+                return;
+            }
+            auto tryGetElement =
+                reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(void*, int32_t,
+                                                             void**)>(
+                    repeaterVtbl[kItemsRepeaterSlotTryGetElement]);
+            int indexPressed = -1;
+            int indexHovered = -1;
+            for (int index = 0;
+                 index < count && (indexPressed == -1 || indexHovered == -1);
+                 ++index) {
+                void* rawElement = nullptr;
+                if (FAILED(tryGetElement(repeater, index, &rawElement)) ||
+                    !rawElement) {
+                    continue;
+                }
+                FrameworkElement child = nullptr;
+                reinterpret_cast<IUnknown*>(rawElement)->QueryInterface(
+                    winrt::guid_of<FrameworkElement>(),
+                    winrt::put_abi(child));
+                reinterpret_cast<IUnknown*>(rawElement)->Release();
+                if (!child) {
+                    continue;
+                }
+                if (winrt::get_class_name(child) !=
+                    L"Taskbar.TaskItemThumbnailView") {
+                    continue;
+                }
+                FrameworkElement grid = FindChildByClassName(
+                    child, L"Windows.UI.Xaml.Controls.Grid");
+                if (!grid) {
+                    continue;
+                }
+                if (indexPressed == -1) {
+                    VisualState currentState = nullptr;
+                    for (const auto& v :
+                         VisualStateManager::GetVisualStateGroups(grid)) {
+                        if (v.Name() == L"CommonStates") {
+                            currentState = v.CurrentState();
+                            break;
+                        }
+                    }
+                    if (currentState) {
+                        const auto stateName = currentState.Name();
+                        if (stateName == L"Pressed" ||
+                            stateName == L"RequestingAttentionPressed") {
+                            indexPressed = index;
+                        }
+                    }
+                }
+                if (indexHovered == -1 &&
+                    IsPointerInsideElement(child, args)) {
+                    indexHovered = index;
+                }
+            }
+            if (indexPressed != -1 && indexHovered != -1 &&
+                indexPressed != indexHovered) {
+                const int diff = indexPressed - indexHovered;
+                if (diff == 1 || diff == -1) {
+                    g_reorderingXamlThumbnails = true;
+                    MoveItemsFromXAMLThumbnail(indexPressed, indexHovered);
+                }
+            }
+        }();
+    } catch (...) {
+    }
+    return callOriginal();
+}
+
+void HookComctl32(HMODULE module) {
+    std::lock_guard<std::mutex> lock(g_comctlHooksMutex);
+    if (g_comctlHooksDone.load()) {
+        return;
+    }
+    auto dpaGetPtr =
+        reinterpret_cast<DpaGetPtr_t>(GetProcAddress(module, "DPA_GetPtr"));
+    g_dpaDeletePtr =
+        reinterpret_cast<DpaDeletePtr_t>(GetProcAddress(module, "DPA_DeletePtr"));
+    g_dpaInsertPtr =
+        reinterpret_cast<DpaInsertPtr_t>(GetProcAddress(module, "DPA_InsertPtr"));
+    if (!dpaGetPtr || !g_dpaDeletePtr || !g_dpaInsertPtr) {
+        QueueLog(T(L"Exports DPA introuvables dans comctl32.dll",
+                   L"DPA exports not found in comctl32.dll"));
+        return;
+    }
+    if (!InstallReorderHook(reinterpret_cast<BYTE*>(dpaGetPtr),
+                            reinterpret_cast<LPVOID>(&DpaGetPtrHook),
+                            reinterpret_cast<LPVOID*>(&g_dpaGetPtrOriginal),
+                            L"comctl32!DPA_GetPtr")) {
+        return;
+    }
+    g_comctlHooksDone.store(true);
+    g_comctlHooksReady.store(true);
+    QueueLog(T(L"Hook comctl32!DPA_GetPtr installé (%p)", L"Hook comctl32!DPA_GetPtr installed (%p)"),
+             dpaGetPtr);
+}
+
+// Localise la vftable contenant `function` au slot `slot` en scannant les
+// sections en lecture seule du module.
+BYTE* FindVtableForFunction(HMODULE module, BYTE* function, DWORD slot) {
+    const BYTE* base = reinterpret_cast<const BYTE*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+    const uintptr_t fn = reinterpret_cast<uintptr_t>(function);
+    const uintptr_t imageBase = reinterpret_cast<uintptr_t>(base);
+    const uintptr_t imageEnd =
+        imageBase + nt->OptionalHeader.SizeOfImage;
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        if ((section->Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0 ||
+            (section->Characteristics & IMAGE_SCN_MEM_READ) == 0) {
+            continue;
+        }
+        DWORD size = section->Misc.VirtualSize
+                         ? section->Misc.VirtualSize
+                         : section->SizeOfRawData;
+        if (!size || section->VirtualAddress >= nt->OptionalHeader.SizeOfImage) {
+            continue;
+        }
+        if (size > nt->OptionalHeader.SizeOfImage - section->VirtualAddress) {
+            size = nt->OptionalHeader.SizeOfImage - section->VirtualAddress;
+        }
+        const BYTE* start = base + section->VirtualAddress;
+        const size_t count = size / sizeof(void*);
+        for (size_t j = slot; j < count; ++j) {
+            void* value = nullptr;
+            memcpy(&value, start + j * sizeof(void*), sizeof(void*));
+            if (reinterpret_cast<uintptr_t>(value) != fn) {
+                continue;
+            }
+            BYTE* vtable =
+                const_cast<BYTE*>(start) + (j - slot) * sizeof(void*);
+            void* firstSlot = nullptr;
+            memcpy(&firstSlot, vtable, sizeof(void*));
+            const uintptr_t first = reinterpret_cast<uintptr_t>(firstSlot);
+            if (first >= imageBase && first < imageEnd) {
+                return vtable;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void HookTaskbarDll(HMODULE module, bool) {
+    std::lock_guard<std::mutex> lock(g_taskbarDllHooksMutex);
+    if (g_taskbarDllHooksDone.load()) {
+        return;
+    }
+    g_taskbarDllHooksDone.store(true);
+
+    int mCtor = 0, mThumbs = 0, mGetNum = 0, mGetTBGroup = 0, mGetGroupType = 0;
+    int mIndex = 0, mInclusion = 0, mIsAllowed = 0, mClick = 0, mSize = 0;
+    int mGetAt = 0;
+    BYTE* ctor = FindUniqueSignature(module, kTaskItemThumbnailCtorSignature, mCtor);
+    BYTE* thumbnails = FindUniqueSignature(module, kTaskGroupThumbnailsSignature, mThumbs);
+    BYTE* getNumItems = FindUniqueSignature(module, kTaskGroupGetNumItemsSignature, mGetNum);
+    BYTE* getTBGroup = FindUniqueSignature(module, kTaskListWndGetTBGroupFromGroupSignature, mGetTBGroup);
+    BYTE* getGroupType = FindUniqueSignature(module, kTaskBtnGroupGetGroupTypeSignature, mGetGroupType);
+    BYTE* indexOfTaskItem = FindUniqueSignature(module, kTaskBtnGroupIndexOfTaskItemSignature, mIndex);
+    BYTE* inclusion = FindUniqueSignature(module, kTaskListWndTaskInclusionChangedSignature, mInclusion);
+    BYTE* isAllowed = FindUniqueSignature(module, kTaskItemFilterIsTaskAllowedSignature, mIsAllowed);
+    BYTE* extendedClick = FindUniqueSignature(module, kTaskListWndHandleExtendedUIClickSignature, mClick);
+    BYTE* vectorSize = FindUniqueSignature(module, kThumbnailVectorSizeSignature, mSize);
+    BYTE* vectorGetAt = FindUniqueSignature(module, kThumbnailVectorGetAtSignature, mGetAt);
+    if (!ctor || !thumbnails || !getNumItems || !getTBGroup || !getGroupType ||
+        !indexOfTaskItem || !inclusion || !isAllowed || !extendedClick ||
+        !vectorSize || !vectorGetAt) {
+        QueueLog(T(L"Signatures de réordonnancement introuvables ou ambiguës dans Taskbar.dll (ctor=%d thumbs=%d getNum=%d getTBGroup=%d groupType=%d index=%d inclusion=%d isAllowed=%d click=%d size=%d getAt=%d)",
+                   L"Reorder signatures not found or ambiguous in Taskbar.dll (ctor=%d thumbs=%d getNum=%d getTBGroup=%d groupType=%d index=%d inclusion=%d isAllowed=%d click=%d size=%d getAt=%d)"),
+                 mCtor, mThumbs, mGetNum, mGetTBGroup, mGetGroupType, mIndex,
+                 mInclusion, mIsAllowed, mClick, mSize, mGetAt);
+        return;
+    }
+    BYTE* taskListUiVtable = FindVtableForFunction(module, inclusion, 14);
+    if (!taskListUiVtable) {
+        QueueLog(T(L"Vtable ITaskListUI introuvable dans Taskbar.dll",
+                   L"ITaskListUI vtable not found in Taskbar.dll"));
+        return;
+    }
+    g_taskListUiVtable = taskListUiVtable;
+    g_taskGroupGetNumItems = reinterpret_cast<TaskGroupGetNumItems_t>(getNumItems);
+    g_getTBGroupFromGroup =
+        reinterpret_cast<TaskListWndGetTBGroupFromGroup_t>(getTBGroup);
+    g_getGroupType = reinterpret_cast<TaskBtnGroupGetGroupType_t>(getGroupType);
+    g_indexOfTaskItem =
+        reinterpret_cast<TaskBtnGroupIndexOfTaskItem_t>(indexOfTaskItem);
+    g_taskInclusionChanged =
+        reinterpret_cast<TaskListWndTaskInclusionChanged_t>(inclusion);
+    g_thumbnailVectorSize = reinterpret_cast<ThumbnailVectorSize_t>(vectorSize);
+    g_thumbnailVectorGetAt =
+        reinterpret_cast<ThumbnailVectorGetAt_t>(vectorGetAt);
+
+    bool ok = true;
+    ok = InstallReorderHook(
+             ctor, reinterpret_cast<LPVOID>(&TaskItemThumbnailCtorHook),
+             reinterpret_cast<LPVOID*>(&g_taskItemThumbnailCtorOriginal),
+             L"TaskItemThumbnail::TaskItemThumbnail") &&
+         ok;
+    ok = InstallReorderHook(
+             thumbnails, reinterpret_cast<LPVOID>(&TaskGroupThumbnailsHook),
+             reinterpret_cast<LPVOID*>(&g_taskGroupThumbnailsOriginal),
+             L"TaskGroup::Thumbnails") &&
+         ok;
+    ok = InstallReorderHook(
+             isAllowed, reinterpret_cast<LPVOID>(&TaskItemFilterIsTaskAllowedHook),
+             reinterpret_cast<LPVOID*>(&g_isTaskAllowedOriginal),
+             L"TaskItemFilter::IsTaskAllowed") &&
+         ok;
+    ok = InstallReorderHook(
+             extendedClick, reinterpret_cast<LPVOID>(&HandleExtendedUIClickHook),
+             reinterpret_cast<LPVOID*>(&g_handleExtendedUIClickOriginal),
+             L"CTaskListWnd::HandleExtendedUIClick") &&
+         ok;
+    if (!ok) {
+        QueueLog(T(L"Hooks de réordonnancement Taskbar.dll incomplets",
+                   L"Taskbar.dll reorder hooks incomplete"));
+        return;
+    }
+    g_taskbarDllHooksReady.store(true);
+    QueueLog(T(L"Hooks réordonnancement installés dans Taskbar.dll (%p, vtable=%p)",
+               L"Reorder hooks installed in Taskbar.dll (%p, vtable=%p)"),
+             module, taskListUiVtable);
+}
+
+void HookTaskbarViewReorder(HMODULE module) {
+    std::lock_guard<std::mutex> lock(g_taskbarViewReorderMutex);
+    if (g_taskbarViewReorderHooksDone.load()) {
+        return;
+    }
+    g_taskbarViewReorderHooksDone.store(true);
+    int mTargetKey = 0, mPointer = 0, mFlyout = 0;
+    BYTE* targetItemKey = FindUniqueSignature(
+        module, kHoverFlyoutTargetItemKeySignature, mTargetKey);
+    BYTE* onPointerMoved = FindUniqueSignature(
+        module, kTaskItemThumbnailListOnPointerMovedSignature, mPointer);
+    BYTE* updateFlyout = FindUniqueSignature(
+        module, kFlyoutFrameUpdateFlyoutPositionSignature, mFlyout);
+    if (!targetItemKey || !onPointerMoved || !updateFlyout) {
+        QueueLog(T(L"Signatures de réordonnancement introuvables ou ambiguës dans Taskbar.View.dll (%d, %d, %d)",
+                   L"Reorder signatures not found or ambiguous in Taskbar.View.dll (%d, %d, %d)"),
+                 mTargetKey, mPointer, mFlyout);
+        return;
+    }
+    g_hasThumbnailAnimations = QueryThumbnailAnimationsFeature();
+    bool ok = true;
+    ok = InstallReorderHook(
+             targetItemKey,
+             reinterpret_cast<LPVOID>(&HoverFlyoutModelTargetItemKeyHook),
+             reinterpret_cast<LPVOID*>(&g_hoverFlyoutTargetItemKeyOriginal),
+             L"HoverFlyoutModel::TargetItemKey") &&
+         ok;
+    ok = InstallReorderHook(
+             onPointerMoved,
+             reinterpret_cast<LPVOID>(&TaskItemThumbnailListOnPointerMovedHook),
+             reinterpret_cast<LPVOID*>(&g_onPointerMovedOriginal),
+             L"TaskItemThumbnailList::OnPointerMoved") &&
+         ok;
+    ok = InstallReorderHook(
+             updateFlyout,
+             reinterpret_cast<LPVOID>(&FlyoutFrameUpdateFlyoutPositionHook),
+             reinterpret_cast<LPVOID*>(&g_updateFlyoutPositionOriginal),
+             L"FlyoutFrame::UpdateFlyoutPosition") &&
+         ok;
+    if (!ok) {
+        QueueLog(T(L"Hooks de réordonnancement Taskbar.View.dll incomplets",
+                   L"Taskbar.View.dll reorder hooks incomplete"));
+        return;
+    }
+    g_taskbarViewReorderHooksReady.store(true);
+    QueueLog(T(L"Hooks réordonnancement installés dans Taskbar.View.dll (%p, animations=%d)",
+               L"Reorder hooks installed in Taskbar.View.dll (%p, animations=%d)"),
+             module, g_hasThumbnailAnimations ? 1 : 0);
+}
+
+void HookTaskbarView(HMODULE module, bool early) {
+    HookTaskbarViewReorder(module);
     std::lock_guard<std::mutex> lock(g_taskbarHookMutex);
     if (g_taskbarHookDone.load() || g_taskbarHookUnsupported.load()) {
         return;
@@ -1562,12 +2654,19 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
             const DWORD previousCompact =
                 g_taskbarCompact.exchange(taskbarCompact);
             DWORD kick = ReadRegDword(L"Kick", 0);
+            const DWORD thumbnailReorder =
+                ReadRegDword(L"ThumbnailReorder", 0);
+            const DWORD previousThumbnailReorder =
+                g_thumbnailReorder.exchange(thumbnailReorder != 0) ? 1 : 0;
             if (previous != enabled) {
                 Log(L"Enabled -> %d", enabled ? 1 : 0);
             }
             if (previousCompact != taskbarCompact) {
                 Log(L"TaskbarCompact -> %lu", taskbarCompact);
                 PostTaskbarReapply();
+            }
+            if (previousThumbnailReorder != (thumbnailReorder != 0 ? 1u : 0u)) {
+                Log(L"ThumbnailReorder -> %lu", thumbnailReorder);
             }
             // Kick : l'agent demande de republier AppliedPid (payload déjà
             // chargé au moment où il a détecté explorer).
@@ -1604,9 +2703,11 @@ DWORD WINAPI InitThread(LPVOID) {
     g_enabled.store(ReadRegDword(L"Enabled", 0) != 0);
     g_hideIcons.store(ReadRegDword(L"HideIcons", kIconsDefault) & 7);
     g_taskbarCompact.store(ReadRegDword(L"TaskbarCompact", 0));
-    Log(L"Init (enabled=%d, icons=%lu, taskbarCompact=%lu)",
+    const DWORD thumbnailReorder = ReadRegDword(L"ThumbnailReorder", 0);
+    g_thumbnailReorder.store(thumbnailReorder != 0);
+    Log(L"Init (enabled=%d, icons=%lu, taskbarCompact=%lu, thumbnailReorder=%lu)",
         g_enabled.load() ? 1 : 0, g_hideIcons.load(),
-        g_taskbarCompact.load());
+        g_taskbarCompact.load(), thumbnailReorder);
 
     // Si SystemTray.dll est déjà chargé, les icônes existent peut-être déjà :
     // le hook sera posé trop tard pour elles (l'agent s'en aperçoit via
@@ -1638,6 +2739,17 @@ DWORD WINAPI InitThread(LPVOID) {
     }
     if (HMODULE module = GetModuleHandleW(kTargetModule)) {
         HookSystemTray(module, false);
+    }
+    HMODULE taskbarDll = GetModuleHandleW(kTaskbarDllModule);
+    if (!taskbarDll) {
+        taskbarDll = LoadLibraryExW(kTaskbarDllModule, nullptr,
+                                   LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+    if (taskbarDll) {
+        HookTaskbarDll(taskbarDll, false);
+    }
+    if (HMODULE comctl = GetModuleHandleW(kComctlModule)) {
+        HookComctl32(comctl);
     }
 
     HANDLE thread = CreateThread(nullptr, 0, SettingsWatcherThread, nullptr, 0, nullptr);

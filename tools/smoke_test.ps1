@@ -43,7 +43,8 @@ function Restore-Values($values) {
   foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
                       @('Lang', $values.Lang), @('HideIcons', $values.HideIcons),
                       @('Notify', $values.Notify),
-                      @('TaskbarCompact', $values.TaskbarCompact))) {
+                      @('TaskbarCompact', $values.TaskbarCompact),
+                      @('ThumbnailReorder', $values.ThumbnailReorder))) {
     $name = $pair[0]
     $value = $pair[1]
     if ($null -eq $value) {
@@ -74,10 +75,12 @@ $origLang = Get-RegDword 'Lang'
 $origIcons = Get-RegDword 'HideIcons'
 $origNotify = Get-RegDword 'Notify'
 $origCompact = Get-RegDword 'TaskbarCompact'
+$origReorder = Get-RegDword 'ThumbnailReorder'
 $origRun = Get-RunValue
 [pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang
                    HideIcons = $origIcons; Notify = $origNotify
                    TaskbarCompact = $origCompact
+                   ThumbnailReorder = $origReorder
                    Run = $origRun } | Export-Clixml -Path $backupFile
 
 try {
@@ -164,6 +167,14 @@ try {
   Check ($r.Code -eq 0 -and (Get-RegDword 'TaskbarCompact') -eq 0) 'compact off -> TaskbarCompact=0'
   $r = Invoke-Cli @('compact', 'peut-etre')
   Check ($r.Code -eq 2) 'compact invalide -> code 2'
+  $r = Invoke-Cli @('reorder', 'on')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'ThumbnailReorder') -eq 1) 'reorder on -> ThumbnailReorder=1'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match '(Miniatures|Thumbnails)\s*:') 'status affiche le reordonnancement des miniatures'
+  $r = Invoke-Cli @('reorder', 'off')
+  Check ($r.Code -eq 0 -and (Get-RegDword 'ThumbnailReorder') -eq 0) 'reorder off -> ThumbnailReorder=0'
+  $r = Invoke-Cli @('reorder', 'peut-etre')
+  Check ($r.Code -eq 2) 'reorder invalide -> code 2'
   $r = Invoke-Cli @('status')
   Check ($r.Out -match '(Barre des t|Taskbar)') 'status affiche la barre des taches'
   $r = Invoke-Cli @('status')
@@ -184,7 +195,8 @@ try {
 } finally {
   Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme
     Lang = $origLang; HideIcons = $origIcons; Notify = $origNotify
-    TaskbarCompact = $origCompact; Run = $origRun })
+    TaskbarCompact = $origCompact; ThumbnailReorder = $origReorder
+    Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }
 
