@@ -74,6 +74,7 @@ constexpr int kIdLogClear = 116;
 constexpr int kIdInstallHelp = 118;
 constexpr int kIdCompact = 119;
 constexpr int kIdReorder = 120;
+constexpr int kIdRestartExplorer = 121;
 constexpr wchar_t kRepoUrl[] = L"https://github.com/JC-LGMS/TraySlim";
 constexpr wchar_t kAboutClass[] = L"TraySlimAbout";
 constexpr size_t kMaxLogLines = 250;
@@ -140,6 +141,7 @@ struct App {
     HWND iconBattery = nullptr;
     HWND compact = nullptr;
     HWND reorder = nullptr;
+    HWND restartExplorer = nullptr;
     HWND about = nullptr;
     HWND install = nullptr;
     HWND installHelp = nullptr;
@@ -171,6 +173,7 @@ struct App {
     bool taskbarCompactWanted = false;
     bool thumbnailReorderWanted = false;
     bool thumbnailReorderSupported = false;
+    bool enabled = false;
     DWORD hideIcons = 1;
     bool minimized = false;
     unsigned minimizedTicks = 0;
@@ -254,6 +257,7 @@ struct LayoutRects {
     RECT iconBatteryButton{};
     RECT compactButton{};
     RECT reorderButton{};
+    RECT restartButton{};
     RECT aboutButton{};
     RECT installButton{};
     RECT installHelpButton{};
@@ -564,7 +568,7 @@ int RunCliWaitCode(const wchar_t* args) {
         return -1;
     }
     CloseHandle(pi.hThread);
-    const DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 15000);
     DWORD code = 1;
     if (wait == WAIT_OBJECT_0) {
         GetExitCodeProcess(pi.hProcess, &code);
@@ -1115,8 +1119,8 @@ LayoutRects ComputeLayout(int width, int height) {
     layout.main = {margin, y, margin + cardW,
                    y + mainRowH + 2 * optionRowH};
     y = layout.main.bottom + gap;
-    // Carte Démarrage : démarrage avec Windows.
-    layout.startup = {margin, y, margin + cardW, y + optionRowH};
+    // Carte Démarrage : démarrage avec Windows + redémarrage d'explorer.
+    layout.startup = {margin, y, margin + cardW, y + 2 * optionRowH};
     y = layout.startup.bottom + gap;
     // Carte Apparence : thème + langue.
     layout.appearance = {margin, y, margin + cardW, y + 2 * optionRowH};
@@ -1144,6 +1148,13 @@ LayoutRects ComputeLayout(int width, int height) {
         layout.startup.top + (optionRowH - buttonH) / 2,
         layout.startup.right - Px(10),
         layout.startup.top + (optionRowH - buttonH) / 2 + buttonH};
+    const int restartButtonW = Px(150);
+    layout.restartButton = {
+        layout.startup.right - Px(10) - restartButtonW,
+        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2,
+        layout.startup.right - Px(10),
+        layout.startup.top + optionRowH + (optionRowH - buttonH) / 2 +
+            buttonH};
     layout.compactButton = {
         layout.main.right - Px(10) - buttonW,
         layout.main.top + mainRowH + (optionRowH - buttonH) / 2,
@@ -1259,6 +1270,7 @@ void PaintWindow(HWND hwnd) {
     }
     DrawCardSeparator(mem, layout.main, layout.main.top + Px(74));
     DrawCardSeparator(mem, layout.main, layout.main.top + Px(74) + Px(56));
+    DrawCardSeparator(mem, layout.startup, layout.startup.top + Px(56));
     DrawCardSeparator(mem, layout.appearance, layout.appearance.top + Px(56));
 
     const UINT leftEllipsis =
@@ -1321,7 +1333,8 @@ void PaintWindow(HWND hwnd) {
                       L"Drag and drop between adjacent thumbnails (24H2+)."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
-    // Carte Démarrage : démarrage avec Windows.
+    // Carte Démarrage : démarrage avec Windows + redémarrage d'explorer.
+    const int optionRowH = Px(56);
     const int startupTop1 = layout.startup.top;
     const int autoTextRight = layout.autoButton.left - Px(8);
     r = {contentLeft, startupTop1 + Px(6), autoTextRight,
@@ -1335,8 +1348,22 @@ void PaintWindow(HWND hwnd) {
                 L"Starts the agent at sign-in."),
               r, g.fontSmall, g.theme.muted, leftEllipsis);
 
+    const int startupTop2 = layout.startup.top + optionRowH;
+    const int restartTextRight = layout.restartButton.left - Px(8);
+    r = {contentLeft, startupTop2 + Px(6), restartTextRight,
+         startupTop2 + Px(29)};
+    DrawLabel(mem,
+              T(L"Redémarrer l'explorateur Windows",
+                L"Restart Windows Explorer"),
+              r, g.fontCardTitle, g.theme.text, leftEllipsis);
+    r = {contentLeft, startupTop2 + Px(28), restartTextRight,
+         startupTop2 + Px(48)};
+    DrawLabel(mem,
+              T(L"En cas de problème d'injection ou d'icône non masquée.",
+                L"If injection fails or the icon is not hidden."),
+              r, g.fontSmall, g.theme.muted, leftEllipsis);
+
     // Carte Apparence : thème puis langue.
-    const int optionRowH = Px(56);
     const int appearanceTop1 = layout.appearance.top;
     const int themeTextRight = layout.themeAutoButton.left - Px(8);
     r = {contentLeft, appearanceTop1 + Px(6), themeTextRight,
@@ -1507,6 +1534,15 @@ void Refresh() {
 
     g.status = ReadStatus();
     const StatusInfo& status = g.status;
+    const bool enabledNow = status.enabled != 0;
+    if (g.enabled != enabledNow) {
+        g.enabled = enabledNow;
+        for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
+            if (button) {
+                InvalidateRect(button, nullptr, TRUE);
+            }
+        }
+    }
 
     // Répercute un changement de la clé Run fait par le CLI (autostart on/off)
     // quand aucune opération on/off de l'interface n'est en cours.
@@ -1570,26 +1606,29 @@ void Refresh() {
                                 : T(L"Installer", L"Install"));
     SetButtonText(g.installHelp,
                   T(L"Aide sur l'installation", L"Install help"));
-    SetButtonText(g.compact,
-                  g.taskbarCompactWanted
-                      ? T(L"Barre des tâches : réduction automatique (activé)",
-                          L"Taskbar: auto-shrink (enabled)")
-                      : T(L"Barre des tâches : boutons par défaut (désactivé)",
-                          L"Taskbar: default buttons (disabled)"));
     const auto reorderStatus = QueryThumbnailReorderStatus();
+    SetButtonText(
+        g.compact,
+        g.taskbarCompactWanted
+            ? T(L"Réduire la largeur dans la barre des tâches (activé)",
+                L"Reduce width in the taskbar (enabled)")
+            : T(L"Réduire la largeur dans la barre des tâches (désactivé)",
+                L"Reduce width in the taskbar (disabled)"));
     SetButtonText(
         g.reorder,
         reorderStatus == ThumbnailReorderStatus::UnsupportedOs
-            ? T(L"Miniatures : non pris en charge (Windows 11 24H2+ requis)",
-                L"Thumbnails: not supported (Windows 11 24H2+ required)")
+            ? T(L"Déplacer l'ordre des fenêtres : non pris en charge (Windows 11 24H2+ requis)",
+                L"Reorder windows: not supported (Windows 11 24H2+ required)")
         : reorderStatus == ThumbnailReorderStatus::UnsupportedSignatures
-            ? T(L"Miniatures : non pris en charge (signatures introuvables)",
-                L"Thumbnails: not supported (signatures not found)")
+            ? T(L"Déplacer l'ordre des fenêtres : non pris en charge (signatures introuvables)",
+                L"Reorder windows: not supported (signatures not found)")
         : g.thumbnailReorderWanted
-            ? T(L"Miniatures : réordonnancement (activé)",
-                L"Thumbnails: reordering (enabled)")
-            : T(L"Miniatures : ordre par défaut (désactivé)",
-                L"Thumbnails: default order (disabled)"));
+            ? T(L"Déplacer l'ordre des fenêtres dans la barre des tâches (activé)",
+                L"Reorder windows in the taskbar (enabled)")
+            : T(L"Déplacer l'ordre des fenêtres dans la barre des tâches (désactivé)",
+                L"Reorder windows in the taskbar (disabled)"));
+    SetButtonText(g.restartExplorer,
+                  T(L"Redémarrer Explorer", L"Restart Explorer"));
     SetButtonText(g.logClear,
                   T(L"Vider les journaux", L"Clear logs"));
 
@@ -1634,8 +1673,8 @@ void InvalidateAllButtons() {
     for (HWND button : {g.autostart, g.themeAuto, g.themeLight,
                         g.themeDark, g.langAuto, g.langFr, g.langEn,
                         g.iconVolume, g.iconNetwork, g.iconBattery,
-                        g.compact, g.reorder, g.about, g.install, g.installHelp,
-                        g.logClear}) {
+                        g.compact, g.reorder, g.restartExplorer, g.about,
+                        g.install, g.installHelp, g.logClear}) {
         if (button) {
             InvalidateRect(button, nullptr, TRUE);
         }
@@ -1716,9 +1755,6 @@ void OnTimer() {
             }
         }
         failed = code != 0;
-        // on/off du CLI modifient la clé Run : rétablir le choix de la case.
-        SetAutostart(g.autostartWanted);
-        InvalidateRect(g.autostart, nullptr, TRUE);
     }
     if (failed) {
         ShowError(code == 1
@@ -1744,8 +1780,8 @@ void Layout(int width, int height) {
     if (!g.logAgent || !g.logPayload || !g.autostart ||
         !g.themeAuto || !g.themeLight || !g.themeDark || !g.langAuto ||
         !g.langFr || !g.langEn || !g.iconVolume || !g.iconNetwork ||
-        !g.iconBattery || !g.compact || !g.reorder || !g.about ||
-        !g.install || !g.installHelp || !g.logClear) {
+        !g.iconBattery || !g.compact || !g.reorder || !g.restartExplorer ||
+        !g.about || !g.install || !g.installHelp || !g.logClear) {
         return;
     }
     const LayoutRects layout = ComputeLayout(width, height);
@@ -1753,17 +1789,19 @@ void Layout(int width, int height) {
                              g.themeDark,    g.langAuto,     g.langFr,
                              g.langEn,       g.iconVolume,   g.iconNetwork,
                              g.iconBattery,  g.compact,      g.reorder,
-                             g.about,        g.install,      g.installHelp,
-                             g.logClear,     g.logAgent,     g.logPayload};
+                             g.restartExplorer, g.about,      g.install,
+                             g.installHelp,  g.logClear,     g.logAgent,
+                             g.logPayload};
     const RECT rects[] = {layout.autoButton,        layout.themeAutoButton,
                           layout.themeLightButton,  layout.themeDarkButton,
                           layout.langAutoButton,    layout.langFrButton,
                           layout.langEnButton,      layout.iconVolumeButton,
                           layout.iconNetworkButton, layout.iconBatteryButton,
                           layout.compactButton,     layout.reorderButton,
-                          layout.aboutButton,       layout.installButton,
-                          layout.installHelpButton, layout.logClearButton,
-                          layout.logAgent,          layout.logPayload};
+                          layout.restartButton,     layout.aboutButton,
+                          layout.installButton,     layout.installHelpButton,
+                          layout.logClearButton,    layout.logAgent,
+                          layout.logPayload};
     const int controlCount = static_cast<int>(sizeof(controls) / sizeof(controls[0]));
     HDWP hdwp = BeginDeferWindowPos(controlCount);
     for (int i = 0; i < controlCount; ++i) {
@@ -1959,12 +1997,12 @@ void PaintAbout(HWND hwnd) {
 
     y += DrawAboutWrapped(
         mem,
-        T(L"Remerciements : m417z (mod Windhawk « Taskbar tray system icon "
-          L"tweaks », GPL-3.0), MinHook de Tsuda Kageyu (BSD 2-Clause), "
-          L"Pillow.",
-          L"Acknowledgements: m417z (Windhawk mod \"Taskbar tray system icon "
-          L"tweaks\", GPL-3.0), MinHook by Tsuda Kageyu (BSD 2-Clause), "
-          L"Pillow."),
+        T(L"Remerciements : m417z (mods Windhawk « Taskbar tray system icon "
+          L"tweaks » et « Taskbar Thumbnail Reorder », GPL-3.0), MinHook de "
+          L"Tsuda Kageyu (BSD 2-Clause), Pillow.",
+          L"Acknowledgements: m417z (Windhawk mods \"Taskbar tray system icon "
+          L"tweaks\" and \"Taskbar Thumbnail Reorder\", GPL-3.0), MinHook by "
+          L"Tsuda Kageyu (BSD 2-Clause), Pillow."),
         textLeft, y, textWidth, g.fontLabel, g.theme.muted);
 
     if (!g_aboutUpdateStatus.empty()) {
@@ -2332,7 +2370,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             nullptr);
         g.taskbarCompactWanted = ReadDword(L"TaskbarCompact", 0) != 0;
         g.compact = CreateWindowExW(
-            0, L"BUTTON", T(L"Barre des tâches", L"Taskbar"),
+            0, L"BUTTON",
+            T(L"Réduire la largeur dans la barre des tâches",
+              L"Reduce width in the taskbar"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCompact)), inst,
             nullptr);
@@ -2340,11 +2380,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g.thumbnailReorderSupported =
             QueryThumbnailReorderStatus() == ThumbnailReorderStatus::Supported;
         g.reorder = CreateWindowExW(
-            0, L"BUTTON", T(L"Miniatures", L"Thumbnails"),
+            0, L"BUTTON",
+            T(L"Déplacer l'ordre des fenêtres dans la barre des tâches",
+              L"Reorder windows in the taskbar"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdReorder)), inst,
             nullptr);
         EnableWindow(g.reorder, g.thumbnailReorderSupported ? TRUE : FALSE);
+        g.restartExplorer = CreateWindowExW(
+            0, L"BUTTON", T(L"Redémarrer Explorer", L"Restart Explorer"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdRestartExplorer)),
+            inst, nullptr);
         g.about = CreateWindowExW(
             0, L"BUTTON", T(L"À propos", L"About"),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2368,8 +2415,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         for (HWND button : {g.autostart, g.themeAuto, g.themeLight,
                             g.themeDark, g.langAuto, g.langFr, g.langEn,
                             g.iconVolume, g.iconNetwork, g.iconBattery,
-                            g.compact, g.reorder, g.about, g.install,
-                            g.installHelp, g.logClear}) {
+                            g.compact, g.reorder, g.restartExplorer, g.about,
+                            g.install, g.installHelp, g.logClear}) {
             SetWindowSubclass(button, ButtonSubclassProc, 1, 0);
         }
         const wchar_t* logClass = g.richEdit ? L"RICHEDIT50W" : L"EDIT";
@@ -2526,7 +2573,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 : item->CtlID == kIdIconNetwork ? T(L"Réseau", L"Network")
                                                 : T(L"Batterie", L"Battery");
             DrawThemeSegment(item->hDC, item->rcItem, label,
-                             (g.hideIcons & bit) != 0, focus, bit);
+                             (g.hideIcons & bit) != 0 && g.enabled, focus,
+                             bit);
             return TRUE;
         }
         if (item->CtlID == kIdCompact) {
@@ -2537,6 +2585,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (item->CtlID == kIdReorder) {
             DrawSwitch(item->hDC, item->rcItem, g.thumbnailReorderWanted,
                        disabled, focus);
+            return TRUE;
+        }
+        if (item->CtlID == kIdRestartExplorer) {
+            DrawActionButton(item->hDC, item->rcItem,
+                             T(L"Redémarrer Explorer", L"Restart Explorer"),
+                             false, focus, disabled);
             return TRUE;
         }
         if (item->CtlID == kIdAbout) {
@@ -2603,7 +2657,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             const DWORD bit = LOWORD(wParam) == kIdIconVolume    ? kIconVolume
                               : LOWORD(wParam) == kIdIconNetwork ? kIconNetwork
                                                                  : kIconBattery;
-            WriteDword(L"HideIcons", (g.hideIcons ^ bit) & 7);
+            const bool enabled = ReadDword(L"Enabled", 0) != 0;
+            const DWORD newIcons =
+                enabled ? ((g.hideIcons ^ bit) & 7) : bit;
+            if (!WriteDword(L"HideIcons", newIcons)) {
+                Refresh();
+                return 0;
+            }
             g.hideIcons = ReadDword(L"HideIcons", 1) & 7;
             for (HWND button : {g.iconVolume, g.iconNetwork, g.iconBattery}) {
                 if (button) {
@@ -2612,14 +2672,34 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             // Les boutons d'icônes activent le masquage : au moins une icône
-            // sélectionnée lance l'agent, aucune ne l'arrête.
-            const bool enabled = ReadDword(L"Enabled", 0) != 0;
+            // sélectionnée lance l'agent, aucune ne l'arrête. L'interface ne
+            // modifie pas la clé Run (choix « Démarrer avec Windows »).
             if (g.hideIcons != 0 && !enabled) {
-                RunCli(L"on --log");
+                RunCli(L"on --log --keep-autostart");
             } else if (g.hideIcons == 0 && enabled) {
-                RunCli(L"off");
+                RunCli(L"off --keep-autostart");
             } else {
                 Refresh();
+            }
+        } else if (LOWORD(wParam) == kIdRestartExplorer &&
+                   HIWORD(wParam) == BN_CLICKED) {
+            if (g.child) {
+                return 0;
+            }
+            if (MessageBoxW(
+                    hwnd,
+                    T(L"Redémarrer l'explorateur Windows ?\nLa barre des tâches et les fenêtres de l'explorateur seront fermées puis rouvertes.",
+                      L"Restart Windows Explorer?\nThe taskbar and Explorer windows will be closed and reopened."),
+                    L"TraySlim",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                return 0;
+            }
+            const int code = RunCliWaitCode(L"restart-explorer");
+            if (code == 0) {
+                Refresh();
+            } else {
+                ShowError(T(L"Impossible de redémarrer l'explorateur Windows. Consultez les journaux.",
+                            L"Unable to restart Windows Explorer. Check the logs."));
             }
         } else if (LOWORD(wParam) == kIdCompact &&
                    HIWORD(wParam) == BN_CLICKED) {
@@ -2706,7 +2786,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             OpenLogInExplorer(L"payload.log");
             return 0;
         }
-        break;
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
     case WM_SETCURSOR:
         if (LOWORD(lParam) == HTCLIENT) {
@@ -2718,7 +2798,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return TRUE;
             }
         }
-        break;
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
     case WM_SETTINGCHANGE:
         if (lParam && wcscmp(reinterpret_cast<LPCWSTR>(lParam),
                               L"ImmersiveColorSet") == 0) {

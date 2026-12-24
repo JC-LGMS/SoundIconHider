@@ -31,6 +31,7 @@ inline LogSeverity ClassifyLogLine(const std::wstring& line) {
         has(L"not supported") || has(L"prologue inattendu") ||
         has(L"unexpected prologue") || has(L"introuvable") ||
         has(L"not found") || has(L"abandon") || has(L"giving up") ||
+        has(L"incomplet") || has(L"incomplete") ||
         has(L"non pris en charge")) {
         return LogSeverity::Error;
     }

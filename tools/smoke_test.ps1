@@ -39,18 +39,21 @@ function Get-RunValue {
   return [string]$item.TraySlim
 }
 
+function Restore-RegDword([string]$name, $value) {
+  if ($null -eq $value) {
+    Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue
+  } else {
+    Set-ItemProperty $key -Name $name -Value ([uint32]$value) -Type DWord
+  }
+}
+
 function Restore-Values($values) {
   foreach ($pair in @(@('Log', $values.Log), @('GuiTheme', $values.GuiTheme),
                       @('Lang', $values.Lang), @('HideIcons', $values.HideIcons),
                       @('TaskbarCompact', $values.TaskbarCompact),
-                      @('ThumbnailReorder', $values.ThumbnailReorder))) {
-    $name = $pair[0]
-    $value = $pair[1]
-    if ($null -eq $value) {
-      Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue
-    } else {
-      Set-ItemProperty $key -Name $name -Value ([uint32]$value) -Type DWord
-    }
+                      @('ThumbnailReorder', $values.ThumbnailReorder),
+                      @('ThumbnailReorderSupport', $values.ThumbnailReorderSupport))) {
+    Restore-RegDword $pair[0] $pair[1]
   }
   if ($null -eq $values.Run) {
     Remove-ItemProperty $runKey -Name TraySlim -ErrorAction SilentlyContinue
@@ -74,11 +77,13 @@ $origLang = Get-RegDword 'Lang'
 $origIcons = Get-RegDword 'HideIcons'
 $origCompact = Get-RegDword 'TaskbarCompact'
 $origReorder = Get-RegDword 'ThumbnailReorder'
+$origSupport = Get-RegDword 'ThumbnailReorderSupport'
 $origRun = Get-RunValue
 [pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme; Lang = $origLang
                    HideIcons = $origIcons
                    TaskbarCompact = $origCompact
                    ThumbnailReorder = $origReorder
+                   ThumbnailReorderSupport = $origSupport
                    Run = $origRun } | Export-Clixml -Path $backupFile
 
 try {
@@ -135,6 +140,12 @@ try {
   Check ($r.Code -eq 2) 'on argument invalide -> code 2'
   $r = Invoke-Cli @('on', '--log', 'extra')
   Check ($r.Code -eq 2) 'on arguments en trop -> code 2'
+  $r = Invoke-Cli @('on', '--log', '--log')
+  Check ($r.Code -eq 2) 'on option dupliquee -> code 2'
+  $r = Invoke-Cli @('off', '--keep-autostart', 'extra')
+  Check ($r.Code -eq 2) 'off arguments en trop -> code 2'
+  $r = Invoke-Cli @('restart-explorer', 'extra')
+  Check ($r.Code -eq 2) 'restart-explorer argument en trop -> code 2'
   $r = Invoke-Cli @('status', 'extra')
   Check ($r.Code -eq 2) 'status argument en trop -> code 2'
   $r = Invoke-Cli @('icons', 'network')
@@ -159,14 +170,30 @@ try {
   Check ($r.Code -eq 0 -and (Get-RegDword 'TaskbarCompact') -eq 0) 'compact off -> TaskbarCompact=0'
   $r = Invoke-Cli @('compact', 'peut-etre')
   Check ($r.Code -eq 2) 'compact invalide -> code 2'
+  $winBuild = 0
+  try {
+    $winBuild = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+  } catch {
+  }
+  $reorderSupported = $winBuild -ge 26100 -and $origSupport -ne 2
   $r = Invoke-Cli @('reorder', 'on')
-  Check ($r.Code -eq 0 -and (Get-RegDword 'ThumbnailReorder') -eq 1) 'reorder on -> ThumbnailReorder=1'
+  if ($reorderSupported) {
+    Check ($r.Code -eq 0 -and (Get-RegDword 'ThumbnailReorder') -eq 1) 'reorder on -> ThumbnailReorder=1'
+  } else {
+    Check ($r.Code -eq 2) 'reorder on refuse hors prise en charge -> code 2'
+  }
   $r = Invoke-Cli @('status')
   Check ($r.Out -match '(Miniatures|Thumbnails)\s*:') 'status affiche le reordonnancement des miniatures'
   $r = Invoke-Cli @('reorder', 'off')
   Check ($r.Code -eq 0 -and (Get-RegDword 'ThumbnailReorder') -eq 0) 'reorder off -> ThumbnailReorder=0'
   $r = Invoke-Cli @('reorder', 'peut-etre')
   Check ($r.Code -eq 2) 'reorder invalide -> code 2'
+  Set-ItemProperty $key -Name 'ThumbnailReorderSupport' -Value 2 -Type DWord
+  $r = Invoke-Cli @('reorder', 'on')
+  Check ($r.Code -eq 2 -and (Get-RegDword 'ThumbnailReorder') -eq 0) 'reorder refuse si signatures introuvables'
+  $r = Invoke-Cli @('status')
+  Check ($r.Out -match '(non pris en charge|not supported)') 'status affiche non pris en charge'
+  Restore-RegDword 'ThumbnailReorderSupport' $origSupport
   $r = Invoke-Cli @('status')
   Check ($r.Out -match '(Barre des t|Taskbar)') 'status affiche la barre des taches'
   $r = Invoke-Cli @('about')
@@ -186,6 +213,7 @@ try {
   Restore-Values ([pscustomobject]@{ Log = $origLog; GuiTheme = $origTheme
     Lang = $origLang; HideIcons = $origIcons
     TaskbarCompact = $origCompact; ThumbnailReorder = $origReorder
+    ThumbnailReorderSupport = $origSupport
     Run = $origRun })
   Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
 }

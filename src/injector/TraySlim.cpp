@@ -34,6 +34,7 @@
 #include <cstdarg>
 #include <cwchar>
 #include <string>
+#include <utility>
 
 #include "../common/Common.h"
 #include "../common/UpdateCheck.h"
@@ -617,6 +618,44 @@ bool DeleteRunEntry() {
     return res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND;
 }
 
+struct RunEntryBackup {
+    bool exists = false;
+    DWORD type = REG_SZ;
+    std::wstring value;
+};
+
+bool ReadRunEntryBackup(RunEntryBackup& backup) {
+    backup = {};
+    DWORD type = 0;
+    DWORD size = 0;
+    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, flags, &type,
+                     nullptr, &size) != ERROR_SUCCESS) {
+        return true;  // absente
+    }
+    std::wstring data(size / sizeof(wchar_t), L'\0');
+    if (data.empty() ||
+        RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, flags, &type,
+                     data.data(), &size) != ERROR_SUCCESS) {
+        return true;
+    }
+    data.resize(wcslen(data.c_str()));
+    backup.exists = true;
+    backup.type = type;
+    backup.value = std::move(data);
+    return true;
+}
+
+bool RestoreRunEntry(const RunEntryBackup& backup) {
+    if (!backup.exists) {
+        return DeleteRunEntry();
+    }
+    const DWORD bytes =
+        static_cast<DWORD>((backup.value.size() + 1) * sizeof(wchar_t));
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, backup.type,
+                           backup.value.c_str(), bytes) == ERROR_SUCCESS;
+}
+
 bool HasRunEntry() {
     DWORD type = 0;
     DWORD size = 0;
@@ -624,7 +663,7 @@ bool HasRunEntry() {
                         &type, nullptr, &size) == ERROR_SUCCESS;
 }
 
-int CmdOn(bool enableLog) {
+int CmdOn(bool enableLog, bool keepAutostart) {
     if (GetFileAttributesW(PayloadPath().c_str()) == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(AgentPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
         wprintf(T(L"Fichiers manquants dans %s (Payload.dll / Agent.exe).\n",
@@ -635,7 +674,10 @@ int CmdOn(bool enableLog) {
 
     const DWORD previousEnabled = ReadDword(L"Enabled", 0);
     const DWORD previousLog = ReadDword(L"Log", 0);
-    const bool hadRunEntry = HasRunEntry();
+    RunEntryBackup previousRun;
+    if (!keepAutostart) {
+        ReadRunEntryBackup(previousRun);
+    }
     if (!WriteDword(L"Enabled", 1)) {
         wprintf(T(L"Impossible d'écrire le réglage Enabled.\n",
                   L"Unable to write the Enabled setting.\n"));
@@ -644,13 +686,14 @@ int CmdOn(bool enableLog) {
     if (enableLog) {
         WriteDword(L"Log", 1);
     }
-    if (!WriteRunEntry()) {
+    if (!keepAutostart && !WriteRunEntry()) {
         wprintf(T(L"Impossible d'écrire la clé Run.\n",
                   L"Unable to write the Run key.\n"));
         WriteDword(L"Enabled", previousEnabled);
         if (enableLog) {
             WriteDword(L"Log", previousLog);
         }
+        RestoreRunEntry(previousRun);
         return 2;
     }
     if (!LaunchAgent()) {
@@ -660,8 +703,8 @@ int CmdOn(bool enableLog) {
         if (enableLog) {
             WriteDword(L"Log", previousLog);
         }
-        if (!hadRunEntry) {
-            DeleteRunEntry();
+        if (!keepAutostart) {
+            RestoreRunEntry(previousRun);
         }
         return 2;
     }
@@ -681,9 +724,11 @@ int CmdOn(bool enableLog) {
     return 1;
 }
 
-int CmdOff() {
+int CmdOff(bool keepAutostart) {
     WriteDword(L"Enabled", 0);
-    DeleteRunEntry();
+    if (!keepAutostart) {
+        DeleteRunEntry();
+    }
 
     DWORD tray = FindTrayPid();
     for (int i = 0; i < 50; i++) {
@@ -700,6 +745,27 @@ int CmdOff() {
               L"Warning: restoration was not confirmed "
               L"(restart explorer or sign out).\n"));
     return 1;
+}
+
+int CmdRestartExplorer() {
+    if (!FindTrayPid()) {
+        wprintf(T(L"Explorateur Windows introuvable.\n",
+                  L"Windows Explorer not found.\n"));
+        return 2;
+    }
+    if (!RestartShell()) {
+        wprintf(T(L"Impossible de redémarrer l'explorateur Windows.\n",
+                  L"Unable to restart Windows Explorer.\n"));
+        return 1;
+    }
+    if (ReadDword(L"Enabled", 0) != 0) {
+        LaunchAgent();
+    }
+    const DWORD pid = FindTrayPid();
+    wprintf(T(L"OK : explorateur Windows redémarré (pid %lu).\n",
+              L"OK: Windows Explorer restarted (pid %lu).\n"),
+            pid);
+    return 0;
 }
 
 int CmdStatus() {
@@ -1008,18 +1074,18 @@ int CmdAbout() {
           L"Licence : GPL-3.0-or-later\n"
           L"Copyright (C) 2026 Jean-Cyril Poiraud <jclgms@gmail.com>\n"
           L"Dépôt : https://github.com/JC-LGMS/TraySlim\n"
-          L"Remerciements : m417z (mod Windhawk « Taskbar tray system icon "
-          L"tweaks », GPL-3.0), MinHook de Tsuda Kageyu (BSD 2-Clause), "
-          L"Pillow.\n",
+          L"Remerciements : m417z (mods Windhawk « Taskbar tray system icon "
+          L"tweaks » et « Taskbar Thumbnail Reorder », GPL-3.0), MinHook de "
+          L"Tsuda Kageyu (BSD 2-Clause), Pillow.\n",
           L"TraySlim %s\n"
           L"Hides system icons (Volume, Network, Battery) from the Windows 11 "
           L"notification area.\n"
           L"License: GPL-3.0-or-later\n"
           L"Copyright (C) 2026 Jean-Cyril Poiraud <jclgms@gmail.com>\n"
           L"Repository: https://github.com/JC-LGMS/TraySlim\n"
-          L"Acknowledgements: m417z (Windhawk mod \"Taskbar tray system icon "
-          L"tweaks\", GPL-3.0), MinHook by Tsuda Kageyu (BSD 2-Clause), "
-          L"Pillow.\n"),
+          L"Acknowledgements: m417z (Windhawk mods \"Taskbar tray system icon "
+          L"tweaks\" and \"Taskbar Thumbnail Reorder\", GPL-3.0), MinHook by "
+          L"Tsuda Kageyu (BSD 2-Clause), Pillow.\n"),
         TRAYSLIM_VERSION_WSTRING);
     return 0;
 }
@@ -1109,23 +1175,78 @@ int CmdInstall() {
     const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
                               L"TraySlimGui.exe",
                               L"TraySlimPayload.dll"};
-    for (const wchar_t* name : files) {
-        const std::wstring from = src + name;
-        const std::wstring to = dst + L"\\" + name;
-        if (SamePath(from, to)) {
+    constexpr int kFileCount = static_cast<int>(sizeof(files) / sizeof(files[0]));
+    std::wstring from[kFileCount];
+    std::wstring to[kFileCount];
+    std::wstring tmp[kFileCount];
+    bool same[kFileCount]{};
+    bool staged[kFileCount]{};
+
+    // Vérifie toutes les sources et remplaçabilité des cibles avant toute copie.
+    for (int i = 0; i < kFileCount; ++i) {
+        from[i] = src + files[i];
+        to[i] = dst + L"\\" + files[i];
+        same[i] = SamePath(from[i], to[i]);
+        if (same[i]) {
             continue;
         }
-        if (GetFileAttributesW(from.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (GetFileAttributesW(from[i].c_str()) == INVALID_FILE_ATTRIBUTES) {
             wprintf(T(L"Fichier manquant : %s\n", L"Missing file: %s\n"),
-                    from.c_str());
+                    from[i].c_str());
             return 2;
         }
-        if (!CopyFileW(from.c_str(), to.c_str(), FALSE)) {
+        if (GetFileAttributesW(to[i].c_str()) != INVALID_FILE_ATTRIBUTES) {
+            HANDLE h = CreateFileW(to[i].c_str(), GENERIC_WRITE, 0, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                   nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                wprintf(T(L"Impossible de remplacer %s (fichier utilisé ou protégé ?).\n",
+                          L"Unable to replace %s (file in use or protected?).\n"),
+                        to[i].c_str());
+                return 2;
+            }
+            CloseHandle(h);
+        }
+    }
+
+    // Copie vers des fichiers temporaires, puis remplace les cibles seulement
+    // si les quatre copies ont réussi.
+    for (int i = 0; i < kFileCount; ++i) {
+        if (same[i]) {
+            continue;
+        }
+        tmp[i] = to[i] + L".new";
+        DeleteFileW(tmp[i].c_str());
+        if (!CopyFileW(from[i].c_str(), tmp[i].c_str(), FALSE)) {
             wprintf(T(L"Impossible de copier %s (fichier utilisé ?).\n",
                       L"Unable to copy %s (file in use?).\n"),
-                    to.c_str());
+                    to[i].c_str());
+            for (int j = 0; j < kFileCount; ++j) {
+                if (staged[j]) {
+                    DeleteFileW(tmp[j].c_str());
+                }
+            }
             return 2;
         }
+        staged[i] = true;
+    }
+    for (int i = 0; i < kFileCount; ++i) {
+        if (!staged[i]) {
+            continue;
+        }
+        if (!MoveFileExW(tmp[i].c_str(), to[i].c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            wprintf(T(L"Impossible de remplacer %s (fichier utilisé ?).\n",
+                      L"Unable to replace %s (file in use?).\n"),
+                    to[i].c_str());
+            for (int j = i; j < kFileCount; ++j) {
+                if (staged[j]) {
+                    DeleteFileW(tmp[j].c_str());
+                }
+            }
+            return 2;
+        }
+        staged[i] = false;
     }
     if (!WriteRunEntryFor(dst + L"\\TraySlimAgent.exe")) {
         wprintf(T(L"Impossible d'écrire la clé Run.\n",
@@ -1143,26 +1264,78 @@ int CmdInstall() {
 }
 
 // Supprime plus tard les fichiers restés verrouillés (interface ou agent
-// encore ouverts) : boucle détachée sans fenêtre, sans droits administrateur.
-bool ScheduleDeferredRemoval(const std::wstring& dst) {
-    const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
-                              L"TraySlimGui.exe", L"TraySlimPayload.dll"};
-    std::wstring cmd =
-        L"cmd.exe /d /s /c \"for /l %i in (1,1,30) do @(ping -n 2 127.0.0.1 >nul";
-    for (const wchar_t* name : files) {
-        cmd += L" & del /f /q \"";
-        cmd += dst + L"\\" + name;
-        cmd += L"\" 2>nul";
+// encore ouverts) : PowerShell détaché sans fenêtre, sans droits administrateur.
+std::wstring Base64Wide(const std::wstring& text) {
+    static const wchar_t kTable[] =
+        L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const BYTE* data = reinterpret_cast<const BYTE*>(text.data());
+    const size_t size = text.size() * sizeof(wchar_t);
+    std::wstring out;
+    out.reserve(((size + 2) / 3) * 4);
+    for (size_t i = 0; i < size; i += 3) {
+        unsigned value = static_cast<unsigned>(data[i]) << 16;
+        int count = 1;
+        if (i + 1 < size) {
+            value |= static_cast<unsigned>(data[i + 1]) << 8;
+            ++count;
+        }
+        if (i + 2 < size) {
+            value |= static_cast<unsigned>(data[i + 2]);
+            ++count;
+        }
+        out.push_back(kTable[(value >> 18) & 63]);
+        out.push_back(kTable[(value >> 12) & 63]);
+        out.push_back(count > 1 ? kTable[(value >> 6) & 63] : L'=');
+        out.push_back(count > 2 ? kTable[value & 63] : L'=');
     }
-    cmd += L" & rmdir \"";
-    cmd += dst;
-    cmd += L"\" 2>nul)\"";
+    return out;
+}
+
+bool ScheduleDeferredRemoval(const std::wstring& dst) {
+    const std::wstring encodedPath = Base64Wide(dst);
+    const std::wstring script =
+        L"$ErrorActionPreference='SilentlyContinue';"
+        L"$d=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" +
+        encodedPath +
+        L"'));"
+        L"$n=@('TraySlimAgent.exe','TraySlimGui.exe','TraySlimPayload.dll',"
+        L"'TraySlim.exe');"
+        L"for($i=0;$i -lt 86400;$i++){"
+        L"$left=$false;"
+        L"foreach($f in $n){"
+        L"$p=Join-Path $d $f;"
+        L"if(Test-Path -LiteralPath $p){"
+        L"Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue;"
+        L"if(Test-Path -LiteralPath $p){$left=$true}"
+        L"}"
+        L"}"
+        L"if(-not $left){"
+        L"Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue;"
+        L"break"
+        L"}"
+        L"Start-Sleep -Milliseconds 500"
+        L"}";
+    wchar_t systemDir[MAX_PATH];
+    if (!GetSystemDirectoryW(systemDir, MAX_PATH)) {
+        return false;
+    }
+    const std::wstring powershell =
+        std::wstring(systemDir) +
+        L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    if (GetFileAttributesW(powershell.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    const std::wstring cmd = L"\"" + powershell +
+                             L"\" -NoProfile -NonInteractive -WindowStyle Hidden "
+                             L"-EncodedCommand " +
+                             Base64Wide(script);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    const BOOL ok =
-        CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                       CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    std::wstring mutableCmd = cmd;
+    const BOOL ok = CreateProcessW(powershell.c_str(), mutableCmd.data(), nullptr,
+                                   nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                                   nullptr, &si, &pi);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -1171,14 +1344,14 @@ bool ScheduleDeferredRemoval(const std::wstring& dst) {
 }
 
 int CmdUninstall() {
-    WriteDword(L"Enabled", 0);
-    DeleteRunEntry();
     const std::wstring dst = InstallDir();
     if (dst.empty()) {
         wprintf(T(L"Impossible de déterminer le dossier d'installation.\n",
                   L"Unable to determine the install folder.\n"));
         return 2;
     }
+    WriteDword(L"Enabled", 0);
+    DeleteRunEntry();
     const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
                               L"TraySlimGui.exe",
                               L"TraySlimPayload.dll"};
@@ -1192,8 +1365,13 @@ int CmdUninstall() {
             }
         }
     }
+    bool directoryKept = false;
     if (!failed) {
-        RemoveDirectoryW(dst.c_str());
+        if (!RemoveDirectoryW(dst.c_str())) {
+            const DWORD err = GetLastError();
+            directoryKept = err != ERROR_FILE_NOT_FOUND &&
+                            err != ERROR_PATH_NOT_FOUND;
+        }
     }
     const std::wstring lnk = StartMenuShortcutPath();
     if (!lnk.empty()) {
@@ -1214,6 +1392,12 @@ int CmdUninstall() {
                 dst.c_str());
         return 0;
     }
+    if (directoryKept) {
+        wprintf(T(L"OK : fichiers de TraySlim supprimés ; le dossier %s est conservé car il contient d'autres fichiers.\n",
+                  L"OK: TraySlim files removed; folder %s kept because it contains other files.\n"),
+                dst.c_str());
+        return 0;
+    }
     wprintf(T(L"OK : désinstallation terminée (%s supprimé).\n",
               L"OK: uninstall complete (%s removed).\n"),
             dst.c_str());
@@ -1223,10 +1407,13 @@ int CmdUninstall() {
 void PrintUsage() {
     wprintf(T(
         L"Utilisation :\n"
-        L"  TraySlim.exe on [--log]             masque les icônes choisies et active le démarrage auto\n"
-        L"                                            (--log active en plus les journaux de diagnostic)\n"
-        L"  TraySlim.exe off                    restaure les icônes et retire le démarrage auto\n"
+        L"  TraySlim.exe on [--log] [--keep-autostart]\n"
+        L"                                            masque les icônes choisies et active le démarrage auto\n"
+        L"                                            (--log active les journaux ; --keep-autostart ne modifie pas la clé Run)\n"
+        L"  TraySlim.exe off [--keep-autostart] restaure les icônes et retire le démarrage auto\n"
+        L"                                            (--keep-autostart conserve la clé Run)\n"
         L"  TraySlim.exe status                 affiche l'état complet\n"
+        L"  TraySlim.exe restart-explorer       redémarre l'explorateur Windows (barre des tâches)\n"
         L"  TraySlim.exe autostart on|off       active/retire le démarrage de l'agent avec Windows\n"
         L"  TraySlim.exe log on|off             active/désactive les journaux de diagnostic (à chaud)\n"
         L"  TraySlim.exe log path|open|clear    dossier des journaux, l'ouvrir, le vider (--yes)\n"
@@ -1241,10 +1428,13 @@ void PrintUsage() {
         L"  TraySlim.exe install|uninstall      installe dans LOCALAPPDATA/Programs (raccourci + clé Run) ou désinstalle\n"
         L"  TraySlim.exe version                affiche la version (alias : --version, -v)\n",
         L"Usage:\n"
-        L"  TraySlim.exe on [--log]             hides the chosen icons and enables autostart\n"
-        L"                                            (--log also enables diagnostic logs)\n"
-        L"  TraySlim.exe off                    restores the icons and removes autostart\n"
+        L"  TraySlim.exe on [--log] [--keep-autostart]\n"
+        L"                                            hides the chosen icons and enables autostart\n"
+        L"                                            (--log enables logs; --keep-autostart leaves the Run value unchanged)\n"
+        L"  TraySlim.exe off [--keep-autostart] restores the icons and removes autostart\n"
+        L"                                            (--keep-autostart keeps the Run value)\n"
         L"  TraySlim.exe status                 shows full status\n"
+        L"  TraySlim.exe restart-explorer       restarts Windows Explorer (taskbar)\n"
         L"  TraySlim.exe autostart on|off       enables/removes starting the agent with Windows\n"
         L"  TraySlim.exe log on|off             enables/disables diagnostic logs (hot)\n"
         L"  TraySlim.exe log path|open|clear    logs folder, open it, clear it (--yes)\n"
@@ -1267,17 +1457,33 @@ int ConMain(int argc, wchar_t** argv) {
     }
     std::wstring cmd = argv[1];
     if (cmd == L"on") {
-        if (argc == 2) {
-            return CmdOn(false);
+        bool enableLog = false;
+        bool keepAutostart = false;
+        for (int i = 2; i < argc; ++i) {
+            const std::wstring arg = argv[i];
+            if (arg == L"--log" && !enableLog) {
+                enableLog = true;
+            } else if (arg == L"--keep-autostart" && !keepAutostart) {
+                keepAutostart = true;
+            } else {
+                PrintUsage();
+                return 2;
+            }
         }
-        if (argc == 3 && std::wstring(argv[2]) == L"--log") {
-            return CmdOn(true);
+        return CmdOn(enableLog, keepAutostart);
+    }
+    if (cmd == L"off") {
+        if (argc == 2) {
+            return CmdOff(false);
+        }
+        if (argc == 3 && std::wstring(argv[2]) == L"--keep-autostart") {
+            return CmdOff(true);
         }
         PrintUsage();
         return 2;
     }
-    if (cmd == L"off" && argc == 2) {
-        return CmdOff();
+    if (cmd == L"restart-explorer" && argc == 2) {
+        return CmdRestartExplorer();
     }
     if (cmd == L"status" && argc == 2) {
         return CmdStatus();

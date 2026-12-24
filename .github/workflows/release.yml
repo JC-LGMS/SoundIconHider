@@ -46,8 +46,12 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test.ps1
 
+      - name: GUI smoke test
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test_gui.ps1
+
   release:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -124,6 +128,10 @@ jobs:
       - name: CLI smoke test
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test.ps1
+
+      - name: GUI smoke test
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test_gui.ps1
 
       - name: Generate checksums
         if: steps.version.outputs.skip != 'true'

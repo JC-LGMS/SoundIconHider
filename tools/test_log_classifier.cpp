@@ -88,6 +88,10 @@ int wmain() {
     // Lignes normales.
     Expect(L"12:00:00.000 agent start pid=1", Normal, "agent start");
     Expect(L"12:00:00.000 Enabled -> 1", Normal, "enabled");
+    Expect(L"12:00:00.000 Hooks de réordonnancement Taskbar.dll incomplets",
+           Error, "fr hooks incomplets");
+    Expect(L"12:00:00.000 Taskbar.View.dll reorder hooks incomplete", Error,
+           "en hooks incomplete");
     Expect(L"12:00:00.000 Hook IconView::IconView installé (00007FF9)", Normal,
            "hook installed fr");
     Expect(L"12:00:00.000 Hook IconView::IconView installed (00007FF9)", Normal,

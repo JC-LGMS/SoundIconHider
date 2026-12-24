@@ -7,7 +7,7 @@
 - **Hide / restore** the **Volume**, **Network** and **Battery** system icons in the notification area.
 - **Reduce the width** of taskbar buttons when the taskbar is full.
 - **Reorder windows** in the taskbar by dragging and dropping thumbnails (Windows 11 24H2+, adjacent thumbnails only).
-- **GUI and CLI** in French / English: light/dark theme, start with Windows, logs, install / uninstall, opt-in update check.
+- **GUI and CLI** in French / English: light/dark theme, start with Windows, restart Explorer, logs, install / uninstall, opt-in update check.
 
 Hides the **Volume**, **Network** and **Battery** system icons (selectable)
 from the Windows 11 notification area (system tray) without uninstalling or
@@ -36,14 +36,15 @@ patch release tagged `vX.Y.Z`.
 - Everything runs as a standard user, with no administrator rights; per-user
   settings under `HKCU` and full reversibility (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
-  `log`, `theme`, `lang`, `about`, `update-check`,
+  `restart-explorer`, `log`, `theme`, `lang`, `about`, `update-check`,
   `install`/`uninstall`, `version`), resident agent and automatic startup at
   sign-in.
 - Graphical interface reorganised into spaced cards: **Masking** (Volume /
   Network / Battery buttons with icons, which enable or disable masking, plus
   “Reduce width in the taskbar” and “Reorder windows in the taskbar” settings
-  with explanations), **Startup** (start with Windows), **Appearance** (theme +
-  language), **Status** and **Logs**; switches, 600 DIP wide window, failure
+  with explanations), **Startup** (start with Windows, “Restart Explorer”
+  button with confirmation if injection fails or the icon is not hidden),
+  **Appearance** (theme + language), **Status** and **Logs**; switches, 600 DIP wide window, failure
   notification always active (no option), detailed status, colour-coded Agent
   and Payload logs (errors and warnings are
   highlighted), **clickable log file names** (opens Explorer with the file
@@ -112,6 +113,7 @@ cd bin
 .\TraySlim.exe compact off     # default Windows buttons
 .\TraySlim.exe reorder on      # reorders thumbnails by drag and drop (Windows 11 24H2+, adjacent)
 .\TraySlim.exe reorder off     # default thumbnail order
+.\TraySlim.exe restart-explorer # restarts Windows Explorer (taskbar) if injection fails
 .\TraySlim.exe theme auto      # interface theme: follows Windows
 .\TraySlim.exe theme light     # light theme (alias: clair)
 .\TraySlim.exe theme dark      # dark theme (alias: sombre)
@@ -130,7 +132,8 @@ feature must keep this GUI/CLI parity:
 
 | Option | Command | Effect |
 |---|---|---|
-| Hide / restore icons | `on` / `off` | Enables/disables masking, the agent and (for `on`/`off`) autostart |
+| Hide / restore icons | `on` / `off` | Enables/disables masking, the agent and (for `on`/`off` unless `--keep-autostart`) autostart |
+| Restart Explorer | `restart-explorer` | Restarts `explorer.exe` (taskbar and Explorer windows closed then reopened) and relaunches the agent if `Enabled=1`; equivalent button with confirmation in the Startup card |
 | System icons to hide | `icons [all\|none\|volume,network,battery]` | Writes `HideIcons` (bits 1=Volume, 2=Network, 4=Battery; default 1); applied live |
 | Start with Windows | `autostart on\|off` | Adds/removes only the Run value, without stopping the running agent |
 | Diagnostic logs | `log on\|off` (or `on --log`) | Changes `Log` live, without restarting explorer |
@@ -151,10 +154,17 @@ feature must keep this GUI/CLI parity:
   `TraySlimAgent.exe` at sign-in) and injects the payload into
   `explorer.exe`. It does not change the log setting, except with `--log`,
   which enables logs (`Log=1`), nor the icon selection.
+  `on --keep-autostart` leaves the Run value unchanged (used by the GUI); if
+  the agent fails to start, the previous Run value is restored exactly.
 - `off` sets `Enabled=0`: the payload immediately restores the icons it hid and
   the taskbar buttons (original labels and widths), the agent stops and the
   Run value is removed. The payload stays loaded in explorer until its next
-  restart, with no effect.
+  restart, with no effect. `off --keep-autostart` keeps the Run value.
+- `restart-explorer` (“Restart Explorer” button with confirmation in the GUI)
+  kills the taskbar process, starts `explorer.exe` again, then restarts the
+  agent if `Enabled=1` so it re-injects the payload; useful after an injection
+  failure or a visible icon that was not hidden. Explorer windows and the
+  taskbar are closed then reopened; other applications are not closed.
 - `compact on` enables adaptive distribution of running application buttons
   between Start and the notification area: width computed from free space,
   clamped between 32 DIP (icon only) and 180 DIP; below 48 DIP the label is
@@ -187,11 +197,14 @@ feature must keep this GUI/CLI parity:
   confirmation so removal can proceed. Registry settings and logs are kept.
 - The graphical interface does not enable logs when opened: it keeps the
   existing `Log` setting (use `log on|off` to change it). The icon buttons drive
-  masking: selecting at least one icon calls `TraySlim.exe on --log` (therefore
-  enabling logs), deselecting the last one calls `off`. The failure notification
-  is always active (no option). The “Start with Windows” switch only drives the
-  Run value, without stopping the running agent; its choice is preserved across
-  `on`/`off`. When
+  masking: selecting at least one icon calls
+  `TraySlim.exe on --log --keep-autostart` (therefore enabling logs),
+  deselecting the last one calls `off --keep-autostart`; while masking is
+  disabled no button appears selected and clicking an icon enables it. The
+  failure notification is always active (no option). The "Start with Windows"
+  switch only drives the Run value, without stopping the running agent; its
+  choice is preserved across `on`/`off` because the GUI uses
+  `--keep-autostart`. When
   disabled, the icon stays hidden for the current session but will no longer
   be hidden automatically at the next sign-in until the agent is started
   again. Changes made from the CLI (`autostart`, `icons`, `compact`,
@@ -434,14 +447,19 @@ Known limitations:
 - Not validated: Windows whose system language is neither French nor English
   (`Auto` then falls back to English), a full Windows restart and another
   user account.
-- CLI smoke test: `powershell -File tools\smoke_test.ps1` (49 checks; backs up
+- CLI smoke test: `powershell -File tools\smoke_test.ps1` (55 checks; backs up
   and restores `Log`, `GuiTheme`, `Lang`, `HideIcons`,
-  `TaskbarCompact`, `ThumbnailReorder` and the Run value; does not touch
-  `Enabled` or logs); log
+  `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` and the Run
+  value; does not touch `Enabled` or logs); GUI smoke test (PowerShell 7):
+  `pwsh -File tools\smoke_test_gui.ps1` (11 UIA checks of buttons, removed
+  options, close and geometry restore); log
   classifier, log tail reader, update-check and agent decision self-tests:
-  `build\test_log_classifier.exe` (33 cases), `build\test_log_io.exe`,
+  `build\test_log_classifier.exe` (35 cases), `build\test_log_io.exe`,
   `build\test_update_check.exe` and `build\test_agent_policy.exe` (19 cases);
   all are also run by GitHub Actions (`.github\workflows\release.yml`).
+- `restart-explorer` limitations: Explorer windows and the taskbar are closed
+  then reopened (other applications stay open); the GUI asks for confirmation;
+  on failure, check the logs.
 
 ## Files
 
@@ -466,6 +484,7 @@ assets\appicon.png                     1024 px source icon
 tools\make_icon.py                     regenerates appicon.png and the .ico (Pillow)
 tools\check_volume_icon.ps1            UIA check of the icon visibility
 tools\smoke_test.ps1                   CLI smoke test (options and error codes)
+tools\smoke_test_gui.ps1               GUI smoke test (UIA, buttons and removed options)
 tools\test_log_classifier.cpp          log classifier self-test
 tools\test_log_io.cpp                  log tail reader / sliding window self-test
 tools\test_update_check.cpp            offline update-check test (version compare + tag parsing)

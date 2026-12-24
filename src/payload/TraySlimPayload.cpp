@@ -115,6 +115,7 @@ const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
 // Journal de debug (activé par HKCU\Software\TraySlim\Log = 1)
 // ---------------------------------------------------------------------------
 std::atomic<bool> g_logEnabled{false};
+std::mutex g_logMutex;
 
 void Log(const wchar_t* fmt, ...) {
     if (!g_logEnabled.load()) {
@@ -133,18 +134,21 @@ void Log(const wchar_t* fmt, ...) {
     std::wstring dir = std::wstring(path) + L"\\TraySlim";
     CreateDirectoryW(dir.c_str(), nullptr);
     std::wstring file = dir + L"\\payload.log";
+    std::lock_guard<std::mutex> lock(g_logMutex);
     trayslim::RotateLogIfTooBig(file);
 
     SYSTEMTIME st;
     GetLocalTime(&st);
     wchar_t line[1280];
-    _snwprintf_s(line, _TRUNCATE, L"%02u:%02u:%02u.%03u [pid %lu] %s\r\n",
-                 st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+    _snwprintf_s(line, _TRUNCATE,
+                 L"%02u:%02u:%02u.%03u [pid %lu] %s\r\n", st.wHour,
+                 st.wMinute, st.wSecond, st.wMilliseconds,
                  GetCurrentProcessId(), msg);
 
-    HANDLE h = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
-                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                           nullptr);
+    HANDLE h = CreateFileW(
+        file.c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
         DWORD written;
         WriteFile(h, line,
@@ -2720,7 +2724,6 @@ DWORD WINAPI SettingsWatcherThread(LPVOID) {
             }
             if (previousCompact != taskbarCompact) {
                 Log(L"TaskbarCompact -> %lu", taskbarCompact);
-                PostTaskbarReapply();
             }
             if (previousThumbnailReorder != (thumbnailReorder != 0 ? 1u : 0u)) {
                 Log(L"ThumbnailReorder -> %lu", thumbnailReorder);

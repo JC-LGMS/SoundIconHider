@@ -7,7 +7,7 @@
 - **Masquer / restaurer** les icônes système **Volume**, **Réseau** et **Batterie** de la zone de notification.
 - **Réduire la largeur** des boutons de la barre des tâches quand elle est pleine.
 - **Réordonner les fenêtres** dans la barre des tâches par glisser-déposer des miniatures (Windows 11 24H2+, miniatures adjacentes uniquement).
-- **Interface graphique et CLI** en français / anglais : thème clair/sombre, démarrage avec Windows, journaux, installation / désinstallation, vérification opt-in des mises à jour.
+- **Interface graphique et CLI** en français / anglais : thème clair/sombre, démarrage avec Windows, redémarrage de l'explorateur, journaux, installation / désinstallation, vérification opt-in des mises à jour.
 
 Masque les icônes système **Volume**, **Réseau** et **Batterie** (au choix) de
 la zone de notification (barre d'état système) de Windows 11, sans désinstaller
@@ -37,14 +37,16 @@ patch suivante taguée `vX.Y.Z`.
 - Tout fonctionne en utilisateur normal, sans droits administrateur ; réglages
   par utilisateur dans `HKCU` et réversibilité complète (`off`).
 - CLI (`on`, `off`, `status`, `icons`, `autostart`, `compact`, `reorder`,
-  `log`, `theme`, `lang`, `about`, `update-check`,
+  `restart-explorer`, `log`, `theme`, `lang`, `about`, `update-check`,
   `install`/`uninstall`, `version`), agent résident et démarrage automatique à
   l'ouverture de session.
 - Interface graphique réorganisée en cartes espacées : **Masquage** (boutons
   Volume / Réseau / Batterie avec pictogrammes, qui activent ou désactivent le
   masquage, + réglages « Réduire la largeur dans la barre des tâches » et
   « Déplacer l'ordre des fenêtres dans la barre des tâches » avec explications),
-  **Démarrage** (démarrage avec Windows), **Apparence** (thème + langue),
+  **Démarrage** (démarrage avec Windows, bouton « Redémarrer Explorer » avec
+  confirmation en cas de problème d'injection ou d'icône non masquée),
+  **Apparence** (thème + langue),
   **État** et **Journaux** ; interrupteurs, fenêtre 600 DIP de large,
   notification d'échec toujours active (sans option), état détaillé, journaux
   Agent et Payload colorés (les erreurs et
@@ -118,6 +120,7 @@ cd bin
 .\TraySlim.exe compact off     # boutons Windows par défaut
 .\TraySlim.exe reorder on      # réordonne les miniatures par glisser-déposer (Windows 11 24H2+, adjacentes)
 .\TraySlim.exe reorder off     # ordre des miniatures par défaut
+.\TraySlim.exe restart-explorer # redémarre l'explorateur Windows (barre des tâches) en cas de problème d'injection
 .\TraySlim.exe theme auto      # thème de l'interface : suit Windows
 .\TraySlim.exe theme light     # thème clair (alias : clair)
 .\TraySlim.exe theme dark      # thème sombre (alias : sombre)
@@ -137,7 +140,8 @@ GUI/CLI :
 
 | Option | Commande | Effet |
 |---|---|---|
-| Masquer / restaurer les icônes | `on` / `off` | Active/désactive le masquage, l'agent et (pour `on`/`off`) le démarrage auto |
+| Masquer / restaurer les icônes | `on` / `off` | Active/désactive le masquage, l'agent et (pour `on`/`off` sauf `--keep-autostart`) le démarrage auto |
+| Redémarrer l'explorateur | `restart-explorer` | Redémarre `explorer.exe` (barre des tâches, fenêtres de l'explorateur fermées puis rouvertes) et relance l'agent si `Enabled=1` ; bouton équivalent avec confirmation dans la carte Démarrage |
 | Icônes système à masquer | `icons [all\|none\|volume,network,battery]` | Écrit `HideIcons` (bits 1=Volume, 2=Réseau, 4=Batterie ; défaut 1) ; appliqué à chaud |
 | Démarrer avec Windows | `autostart on\|off` | Ajoute/retire uniquement la valeur Run, sans couper l'agent en cours |
 | Journaux de diagnostic | `log on\|off` (ou `on --log`) | Modifie `Log` à chaud, sans redémarrer explorer |
@@ -157,10 +161,20 @@ GUI/CLI :
   (lance `TraySlimAgent.exe` à l'ouverture de session) et injecte le
   payload dans `explorer.exe`. Il ne modifie pas le réglage des journaux,
   sauf avec `--log` qui l'active (`Log=1`), ni le choix des icônes.
+  `on --keep-autostart` ne modifie pas la clé Run (utilisé par l'interface
+  graphique) ; en cas d'échec de lancement de l'agent, la clé Run précédente
+  est restaurée à l'identique.
 - `off` remet `Enabled=0` : le payload restaure immédiatement les icônes qu'il
   a masquées et les boutons de la barre des tâches (libellés et largeurs
   d'origine), l'agent s'arrête et la clé Run est supprimée. Le payload reste
   chargé dans explorer jusqu'à sa prochaine fermeture, sans effet.
+  `off --keep-autostart` conserve la clé Run.
+- `restart-explorer` (bouton « Redémarrer Explorer » avec confirmation dans
+  l'interface) tue le processus de la barre des tâches, relance
+  `explorer.exe`, puis relance l'agent si `Enabled=1` afin qu'il réinjecte le
+  payload ; utile après un échec d'injection ou une icône non masquée. Les
+  fenêtres de l'explorateur et la barre des tâches sont fermées puis
+  rouvertes ; les autres applications ne sont pas fermées.
 - `compact on` active la répartition adaptative des boutons d'applications en
   cours entre le bouton Démarrer et la zone de notification : largeur calculée
   à partir de l'espace libre, bornée entre 32 DIP (icône seule) et 180 DIP ;
@@ -199,11 +213,14 @@ GUI/CLI :
 - L'interface graphique n'active pas les journaux à l'ouverture : elle
   conserve le réglage `Log` existant (utiliser `log on|off` pour le changer).
   Les boutons d'icônes pilotent le masquage : sélectionner au moins une icône
-  appelle `TraySlim.exe on --log` (active donc les journaux), désélectionner la
-  dernière appelle `off`. La notification d'échec est toujours active (aucune
+  appelle `TraySlim.exe on --log --keep-autostart` (active donc les journaux),
+  désélectionner la dernière appelle `off --keep-autostart` ; quand le
+  masquage est désactivé, aucun bouton n'apparaît sélectionné et un clic sur
+  une icône l'active. La notification d'échec est toujours active (aucune
   option). L'interrupteur « Démarrer avec Windows » pilote uniquement la clé
-  Run, sans couper l'agent en cours ;
-  son choix est conservé après un `on`/`off`. Désactivé, l'icône reste masquée
+  Run, sans couper l'agent en cours ; son choix est conservé après un
+  `on`/`off` car l'interface utilise `--keep-autostart`.
+  Désactivé, l'icône reste masquée
   pour la session en cours mais ne sera plus masquée automatiquement à la
   prochaine ouverture de session tant que l'agent n'est pas relancé. Un
   changement fait en CLI (`autostart`, `icons`, `compact`, `reorder`,
@@ -457,15 +474,21 @@ Limites connues :
 - Non testé : Windows dont la langue système n'est ni le français ni
   l'anglais (`Auto` bascule alors sur l'anglais par défaut).
 - Non validé : redémarrage complet de Windows et autre compte utilisateur.
-- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (49 vérifications ;
+- Smoke test CLI : `powershell -File tools\smoke_test.ps1` (55 vérifications ;
   sauvegarde et restaure `Log`, `GuiTheme`, `Lang`, `HideIcons`,
-  `TaskbarCompact`, `ThumbnailReorder` et la clé Run ; ne touche ni à `Enabled`
-  ni aux journaux) ;
+  `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` et la clé Run ;
+  ne touche ni à `Enabled` ni aux journaux) ; smoke test GUI (PowerShell 7) :
+  `pwsh -File tools\smoke_test_gui.ps1` (11 vérifications UIA des boutons,
+  options retirées, fermeture et restauration de la géométrie) ;
   auto-tests du classement des journaux, de la lecture de queue, de
   `update-check` et des décisions de l'agent : `build\test_log_classifier.exe`
-  (33 cas), `build\test_log_io.exe`, `build\test_update_check.exe` et
+  (35 cas), `build\test_log_io.exe`, `build\test_update_check.exe` et
   `build\test_agent_policy.exe` (19 cas) ; exécutés aussi par GitHub Actions
   (`.github\workflows\release.yml`).
+- Limites de `restart-explorer` : les fenêtres de l'explorateur et la barre des
+  tâches sont fermées puis rouvertes (les autres applications restent
+  ouvertes) ; une confirmation est demandée dans l'interface graphique ; en
+  cas d'échec, consulter les journaux.
 
 ## Fichiers
 
@@ -490,6 +513,7 @@ assets\appicon.png                     source 1024 px de l'icône
 tools\make_icon.py                     régénère appicon.png et le .ico (Pillow)
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
 tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
+tools\smoke_test_gui.ps1               smoke test GUI (UIA, boutons et options)
 tools\test_log_classifier.cpp          auto-test du classement des journaux
 tools\test_log_io.cpp                  auto-test lecture de queue / fenêtre glissante
 tools\test_update_check.cpp            test hors ligne d'update-check (comparaison + extraction du tag)
