@@ -479,7 +479,11 @@ Limites connues :
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` et la clé Run ;
   ne touche ni à `Enabled` ni aux journaux) ; smoke test GUI (PowerShell 7) :
   `pwsh -File tools\smoke_test_gui.ps1` (11 vérifications UIA des boutons,
-  options retirées, fermeture et restauration de la géométrie) ;
+  options retirées, fermeture et restauration de la géométrie ; `SKIP` si la
+  CI n'a pas de bureau interactif) ; test d'intégration local du payload :
+  `pwsh -File tools\smoke_test_payload.ps1` (7 vérifications : `on --log`,
+  hooks/AppliedPid, masquage actif, `off`, remise à zéro ; `SKIP` en CI ;
+  restaure registre et clé Run) ;
   auto-tests du classement des journaux, de la lecture de queue, de
   `update-check` et des décisions de l'agent : `build\test_log_classifier.exe`
   (35 cas), `build\test_log_io.exe`, `build\test_update_check.exe` et
@@ -514,6 +518,7 @@ tools\make_icon.py                     régénère appicon.png et le .ico (Pillo
 tools\check_volume_icon.ps1            contrôle UIA de la visibilité de l'icône
 tools\smoke_test.ps1                   smoke test CLI (options et codes d'erreur)
 tools\smoke_test_gui.ps1               smoke test GUI (UIA, boutons et options)
+tools\smoke_test_payload.ps1           test d'intégration local du payload (hooks, masquage, on/off)
 tools\test_log_classifier.cpp          auto-test du classement des journaux
 tools\test_log_io.cpp                  auto-test lecture de queue / fenêtre glissante
 tools\test_update_check.cpp            test hors ligne d'update-check (comparaison + extraction du tag)

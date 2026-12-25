@@ -17,10 +17,13 @@
 #include "LogClassifier.h"
 #include "LogIo.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -214,18 +217,38 @@ int g_aboutFocus = kAboutFocusClose;
 constexpr UINT kMsgUpdateDone = WM_APP + 1;
 
 struct UpdateResult {
+    unsigned generation = 0;
     bool ok = false;
     std::wstring latest;
     std::wstring error;
 };
 
+struct UpdateContext {
+    unsigned generation = 0;
+};
+
+std::mutex g_aboutUpdateMutex;
+UpdateResult g_aboutUpdateResult;
+std::atomic<bool> g_aboutUpdateInFlight{false};
+std::atomic<unsigned> g_aboutUpdateGeneration{0};
+std::atomic<HWND> g_aboutUpdateTarget{nullptr};
+
 DWORD WINAPI UpdateCheckThread(LPVOID param) {
-    auto* result = new UpdateResult();
-    result->ok = CheckForUpdate(L"TraySlim", L"TraySlim", result->latest,
-                                result->error);
-    if (!PostMessageW(static_cast<HWND>(param), kMsgUpdateDone, 0,
-                      reinterpret_cast<LPARAM>(result))) {
-        delete result;
+    const unsigned generation =
+        static_cast<UpdateContext*>(param)->generation;
+    delete static_cast<UpdateContext*>(param);
+    UpdateResult result;
+    result.generation = generation;
+    result.ok = CheckForUpdate(L"TraySlim", L"TraySlim", result.latest,
+                               result.error);
+    {
+        std::lock_guard<std::mutex> lock(g_aboutUpdateMutex);
+        g_aboutUpdateResult = std::move(result);
+    }
+    g_aboutUpdateInFlight.store(false);
+    if (HWND target = g_aboutUpdateTarget.load()) {
+        PostMessageW(target, kMsgUpdateDone, static_cast<WPARAM>(generation),
+                     0);
     }
     return 0;
 }
@@ -572,6 +595,9 @@ int RunCliWaitCode(const wchar_t* args) {
     DWORD code = 1;
     if (wait == WAIT_OBJECT_0) {
         GetExitCodeProcess(pi.hProcess, &code);
+    } else {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 1000);
     }
     CloseHandle(pi.hProcess);
     return wait == WAIT_OBJECT_0 ? static_cast<int>(code) : -1;
@@ -2086,12 +2112,22 @@ void StartAboutUpdateCheck(HWND hwnd) {
     g_aboutUpdateStatus =
         T(L"Vérification en cours…", L"Checking for updates…");
     g_aboutReleaseUrl.clear();
-    InvalidateRect(hwnd, nullptr, FALSE);
-    HANDLE thread = CreateThread(nullptr, 0, UpdateCheckThread, hwnd, 0,
+    g_aboutUpdateTarget.store(hwnd);
+    if (g_aboutUpdateInFlight.exchange(true)) {
+        // Une vérification précédente (fenêtre fermée puis rouverte) est
+        // encore en cours : son résultat sera livré à cette fenêtre.
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    const unsigned generation = g_aboutUpdateGeneration.fetch_add(1) + 1;
+    auto* context = new UpdateContext{generation};
+    HANDLE thread = CreateThread(nullptr, 0, UpdateCheckThread, context, 0,
                                  nullptr);
     if (thread) {
         CloseHandle(thread);
     } else {
+        delete context;
+        g_aboutUpdateInFlight.store(false);
         g_aboutUpdateBusy = false;
         g_aboutUpdateStatus =
             T(L"Impossible de lancer la vérification.",
@@ -2151,32 +2187,36 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         return 0;
     }
     case kMsgUpdateDone: {
-        auto* result = reinterpret_cast<UpdateResult*>(lParam);
-        if (result) {
-            if (!result->ok) {
-                g_aboutUpdateStatus =
-                    std::wstring(T(L"Impossible de vérifier les mises à jour : ",
-                                   L"Cannot check for updates: ")) +
-                    result->error;
-                g_aboutReleaseUrl.clear();
-            } else if (IsNewerVersion(result->latest,
-                                      TRAYSLIM_VERSION_WSTRING)) {
-                g_aboutUpdateStatus =
-                    std::wstring(T(L"Nouvelle version disponible : ",
-                                   L"Update available: ")) +
-                    result->latest + T(L" (actuelle : ", L" (current: ") +
-                    TRAYSLIM_VERSION_WSTRING + L")";
-                g_aboutReleaseUrl =
-                    std::wstring(kRepoUrl) + L"/releases/tag/v" +
-                    result->latest;
-            } else {
-                g_aboutUpdateStatus =
-                    std::wstring(T(L"Vous utilisez déjà la dernière version (",
-                                   L"You are already using the latest version (")) +
-                    TRAYSLIM_VERSION_WSTRING + L").";
-                g_aboutReleaseUrl.clear();
+        UpdateResult result;
+        {
+            std::lock_guard<std::mutex> lock(g_aboutUpdateMutex);
+            if (g_aboutUpdateResult.generation !=
+                static_cast<unsigned>(wParam)) {
+                return 0;
             }
-            delete result;
+            result = g_aboutUpdateResult;
+        }
+        if (!result.ok) {
+            g_aboutUpdateStatus =
+                std::wstring(T(L"Impossible de vérifier les mises à jour : ",
+                               L"Cannot check for updates: ")) +
+                result.error;
+            g_aboutReleaseUrl.clear();
+        } else if (IsNewerVersion(result.latest,
+                                  TRAYSLIM_VERSION_WSTRING)) {
+            g_aboutUpdateStatus =
+                std::wstring(T(L"Nouvelle version disponible : ",
+                               L"Update available: ")) +
+                result.latest + T(L" (actuelle : ", L" (current: ") +
+                TRAYSLIM_VERSION_WSTRING + L")";
+            g_aboutReleaseUrl = std::wstring(kRepoUrl) +
+                                L"/releases/tag/v" + result.latest;
+        } else {
+            g_aboutUpdateStatus =
+                std::wstring(T(L"Vous utilisez déjà la dernière version (",
+                               L"You are already using the latest version (")) +
+                TRAYSLIM_VERSION_WSTRING + L").";
+            g_aboutReleaseUrl.clear();
         }
         g_aboutUpdateBusy = false;
         if (g_aboutFocus == kAboutFocusRelease &&
@@ -2217,9 +2257,12 @@ LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     case WM_CLOSE:
         DestroyWindow(hwnd);
         return 0;
-    case WM_DESTROY:
+    case WM_DESTROY: {
+        HWND expected = hwnd;
+        g_aboutUpdateTarget.compare_exchange_strong(expected, nullptr);
         g_aboutWindow = nullptr;
         return 0;
+    }
     default:
         break;
     }
@@ -2243,8 +2286,12 @@ void ShowAbout() {
     g_aboutRelease = {};
     g_aboutClose = {};
     g_aboutUpdate = {};
-    g_aboutUpdateBusy = false;
     g_aboutFocus = kAboutFocusClose;
+    g_aboutUpdateBusy = g_aboutUpdateInFlight.load();
+    if (g_aboutUpdateBusy) {
+        g_aboutUpdateStatus =
+            T(L"Vérification en cours…", L"Checking for updates…");
+    }
     int x = parent.left + ((parent.right - parent.left) - w) / 2;
     int y = parent.top + ((parent.bottom - parent.top) - h) / 2;
     RECT work{};
@@ -2276,6 +2323,22 @@ void ShowAbout() {
     DWORD corner = 2;  // DWMWCP_ROUND
     SetDwmAttribute(g_aboutWindow, 33, &corner, sizeof(corner));
     ApplyDarkTitleBar(g_aboutWindow);
+    g_aboutUpdateTarget.store(g_aboutWindow);
+    if (g_aboutUpdateBusy && !g_aboutUpdateInFlight.load()) {
+        const unsigned generation = g_aboutUpdateGeneration.load();
+        bool haveResult = false;
+        {
+            std::lock_guard<std::mutex> lock(g_aboutUpdateMutex);
+            haveResult = g_aboutUpdateResult.generation == generation;
+        }
+        if (haveResult) {
+            PostMessageW(g_aboutWindow, kMsgUpdateDone,
+                         static_cast<WPARAM>(generation), 0);
+        } else {
+            g_aboutUpdateBusy = false;
+            g_aboutUpdateStatus.clear();
+        }
+    }
     SetForegroundWindow(g_aboutWindow);
     SetFocus(g_aboutWindow);
     MSG msg{};
@@ -2698,8 +2761,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (code == 0) {
                 Refresh();
             } else {
-                ShowError(T(L"Impossible de redémarrer l'explorateur Windows. Consultez les journaux.",
-                            L"Unable to restart Windows Explorer. Check the logs."));
+                ShowError(T(L"Impossible de redémarrer l'explorateur Windows ou de relancer l'agent. Consultez les journaux.",
+                            L"Unable to restart Windows Explorer or restart the agent. Check the logs."));
             }
         } else if (LOWORD(wParam) == kIdCompact &&
                    HIWORD(wParam) == BN_CLICKED) {

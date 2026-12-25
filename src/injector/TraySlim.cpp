@@ -14,6 +14,7 @@
 //   TraySlim.exe icons [...]             choisit les icônes système à masquer
 //   TraySlim.exe compact on|off          réduit les boutons de la barre des tâches jusqu'aux icônes
 //   TraySlim.exe reorder on|off          réordonne les miniatures de la barre des tâches par glisser-déposer (Windows 11 24H2+)
+//   TraySlim.exe restart-explorer        redémarre l'explorateur Windows (barre des tâches)
 //   TraySlim.exe about                   informations sur l'application
 //   TraySlim.exe update-check            vérifie les mises à jour (opt-in)
 //   TraySlim.exe install|uninstall       installe dans LOCALAPPDATA/Programs ou désinstalle
@@ -72,6 +73,12 @@ using trayslim::FindTrayPid;
 using trayslim::RotateLogIfTooBig;
 using trayslim::ClearLogFiles;
 using trayslim::FormatIconList;
+
+constexpr const wchar_t* kInstalledFiles[] = {
+    L"TraySlim.exe", L"TraySlimAgent.exe", L"TraySlimGui.exe",
+    L"TraySlimPayload.dll"};
+constexpr int kInstalledFileCount =
+    static_cast<int>(sizeof(kInstalledFiles) / sizeof(kInstalledFiles[0]));
 
 const wchar_t* T(const wchar_t* fr, const wchar_t* en) {
     return trayslim::Tr(trayslim::ResolveLang(), fr, en);
@@ -759,7 +766,11 @@ int CmdRestartExplorer() {
         return 1;
     }
     if (ReadDword(L"Enabled", 0) != 0) {
-        LaunchAgent();
+        if (!LaunchAgent()) {
+            wprintf(T(L"Avertissement : explorateur redémarré, mais impossible de relancer l'agent (lancez TraySlim.exe on).\n",
+                      L"Warning: Explorer restarted, but unable to start the agent (run TraySlim.exe on).\n"));
+            return 1;
+        }
     }
     const DWORD pid = FindTrayPid();
     wprintf(T(L"OK : explorateur Windows redémarré (pid %lu).\n",
@@ -1172,20 +1183,37 @@ int CmdInstall() {
                 dst.c_str());
         return 2;
     }
-    const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
-                              L"TraySlimGui.exe",
-                              L"TraySlimPayload.dll"};
-    constexpr int kFileCount = static_cast<int>(sizeof(files) / sizeof(files[0]));
-    std::wstring from[kFileCount];
-    std::wstring to[kFileCount];
-    std::wstring tmp[kFileCount];
-    bool same[kFileCount]{};
-    bool staged[kFileCount]{};
+    std::wstring from[kInstalledFileCount];
+    std::wstring to[kInstalledFileCount];
+    std::wstring tmp[kInstalledFileCount];
+    std::wstring bak[kInstalledFileCount];
+    bool same[kInstalledFileCount]{};
+    bool staged[kInstalledFileCount]{};
+    bool backedUp[kInstalledFileCount]{};
+    bool replaced[kInstalledFileCount]{};
+
+    auto rollback = [&]() {
+        for (int j = kInstalledFileCount - 1; j >= 0; --j) {
+            if (staged[j]) {
+                DeleteFileW(tmp[j].c_str());
+                staged[j] = false;
+            }
+            if (replaced[j]) {
+                DeleteFileW(to[j].c_str());
+                replaced[j] = false;
+            }
+            if (backedUp[j]) {
+                MoveFileExW(bak[j].c_str(), to[j].c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+                backedUp[j] = false;
+            }
+        }
+    };
 
     // Vérifie toutes les sources et remplaçabilité des cibles avant toute copie.
-    for (int i = 0; i < kFileCount; ++i) {
-        from[i] = src + files[i];
-        to[i] = dst + L"\\" + files[i];
+    for (int i = 0; i < kInstalledFileCount; ++i) {
+        from[i] = src + kInstalledFiles[i];
+        to[i] = dst + L"\\" + kInstalledFiles[i];
         same[i] = SamePath(from[i], to[i]);
         if (same[i]) {
             continue;
@@ -1209,9 +1237,9 @@ int CmdInstall() {
         }
     }
 
-    // Copie vers des fichiers temporaires, puis remplace les cibles seulement
-    // si les quatre copies ont réussi.
-    for (int i = 0; i < kFileCount; ++i) {
+    // Copies temporaires, puis sauvegarde des cibles et remplacement atomique
+    // par fichier avec rollback complet en cas d'échec.
+    for (int i = 0; i < kInstalledFileCount; ++i) {
         if (same[i]) {
             continue;
         }
@@ -1221,37 +1249,50 @@ int CmdInstall() {
             wprintf(T(L"Impossible de copier %s (fichier utilisé ?).\n",
                       L"Unable to copy %s (file in use?).\n"),
                     to[i].c_str());
-            for (int j = 0; j < kFileCount; ++j) {
-                if (staged[j]) {
-                    DeleteFileW(tmp[j].c_str());
-                }
-            }
+            rollback();
             return 2;
         }
         staged[i] = true;
     }
-    for (int i = 0; i < kFileCount; ++i) {
+    for (int i = 0; i < kInstalledFileCount; ++i) {
         if (!staged[i]) {
             continue;
+        }
+        if (GetFileAttributesW(to[i].c_str()) != INVALID_FILE_ATTRIBUTES) {
+            bak[i] = to[i] + L".bak";
+            DeleteFileW(bak[i].c_str());
+            if (!MoveFileExW(to[i].c_str(), bak[i].c_str(),
+                             MOVEFILE_REPLACE_EXISTING)) {
+                wprintf(T(L"Impossible de sauvegarder %s.\n",
+                          L"Unable to back up %s.\n"),
+                        to[i].c_str());
+                rollback();
+                return 2;
+            }
+            backedUp[i] = true;
         }
         if (!MoveFileExW(tmp[i].c_str(), to[i].c_str(),
                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             wprintf(T(L"Impossible de remplacer %s (fichier utilisé ?).\n",
                       L"Unable to replace %s (file in use?).\n"),
                     to[i].c_str());
-            for (int j = i; j < kFileCount; ++j) {
-                if (staged[j]) {
-                    DeleteFileW(tmp[j].c_str());
-                }
-            }
+            rollback();
             return 2;
         }
         staged[i] = false;
+        replaced[i] = true;
     }
     if (!WriteRunEntryFor(dst + L"\\TraySlimAgent.exe")) {
         wprintf(T(L"Impossible d'écrire la clé Run.\n",
                   L"Unable to write the Run key.\n"));
+        rollback();
         return 2;
+    }
+    for (int i = 0; i < kInstalledFileCount; ++i) {
+        if (backedUp[i]) {
+            DeleteFileW(bak[i].c_str());
+            backedUp[i] = false;
+        }
     }
     if (!CreateStartMenuShortcut(dst + L"\\TraySlimGui.exe", dst)) {
         wprintf(T(L"Avertissement : raccourci du menu Démarrer non créé.\n",
@@ -1293,13 +1334,19 @@ std::wstring Base64Wide(const std::wstring& text) {
 
 bool ScheduleDeferredRemoval(const std::wstring& dst) {
     const std::wstring encodedPath = Base64Wide(dst);
+    std::wstring fileList;
+    for (int i = 0; i < kInstalledFileCount; ++i) {
+        if (i != 0) {
+            fileList += L",";
+        }
+        fileList += L"'";
+        fileList += kInstalledFiles[i];
+        fileList += L"'";
+    }
     const std::wstring script =
         L"$ErrorActionPreference='SilentlyContinue';"
         L"$d=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" +
-        encodedPath +
-        L"'));"
-        L"$n=@('TraySlimAgent.exe','TraySlimGui.exe','TraySlimPayload.dll',"
-        L"'TraySlim.exe');"
+        encodedPath + L"'));" + L"$n=@(" + fileList + L");" +
         L"for($i=0;$i -lt 86400;$i++){"
         L"$left=$false;"
         L"foreach($f in $n){"
@@ -1352,12 +1399,9 @@ int CmdUninstall() {
     }
     WriteDword(L"Enabled", 0);
     DeleteRunEntry();
-    const wchar_t* files[] = {L"TraySlim.exe", L"TraySlimAgent.exe",
-                              L"TraySlimGui.exe",
-                              L"TraySlimPayload.dll"};
     bool failed = false;
-    for (const wchar_t* name : files) {
-        const std::wstring path = dst + L"\\" + name;
+    for (int i = 0; i < kInstalledFileCount; ++i) {
+        const std::wstring path = dst + L"\\" + kInstalledFiles[i];
         if (!DeleteFileW(path.c_str())) {
             const DWORD err = GetLastError();
             if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {

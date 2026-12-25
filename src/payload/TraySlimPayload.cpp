@@ -1112,6 +1112,9 @@ struct TaskbarButtonEntry {
 std::vector<TaskbarButtonEntry> g_taskbarButtons;
 Core::CoreDispatcher g_taskbarDispatcher{nullptr};
 std::mutex g_taskbarDispatcherMutex;
+winrt::weak_ref<FrameworkElement> g_taskbarRepeaterWeak;
+winrt::event_token g_taskbarRepeaterSizeChangedToken{0};
+void PostTaskbarReapply();
 
 void EnsureTaskbarEntryLabel(TaskbarButtonEntry& entry,
                              FrameworkElement button) {
@@ -1311,6 +1314,24 @@ void ApplyAdaptiveTaskbarLayout() {
         if (!repeater) {
             return;
         }
+        try {
+            auto current = g_taskbarRepeaterWeak.get();
+            if (!current ||
+                winrt::get_abi(current) != winrt::get_abi(repeater)) {
+                if (current) {
+                    try {
+                        current.SizeChanged(g_taskbarRepeaterSizeChangedToken);
+                    } catch (...) {
+                    }
+                }
+                g_taskbarRepeaterWeak = winrt::make_weak(repeater);
+                g_taskbarRepeaterSizeChangedToken = repeater.SizeChanged(
+                    [](IInspectable const&, SizeChangedEventArgs const&) {
+                        PostTaskbarReapply();
+                    });
+            }
+        } catch (...) {
+        }
         std::vector<FrameworkElement> children;
         EnumChildElements(repeater, [&](FrameworkElement child) {
             children.push_back(child);
@@ -1482,7 +1503,9 @@ DWORD WINAPI TaskbarWatchThread(LPVOID) {
         if (CurrentTaskbarCompactWidth() != 0) {
             PostTaskbarReapply();
         }
-        Sleep(400);
+        // Repli lent : les changements de taille du répéteur et les mises à
+        // jour de boutons déclenchent déjà un recalcul.
+        Sleep(1000);
     }
     return 0;
 }

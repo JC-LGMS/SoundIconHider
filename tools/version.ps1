@@ -36,9 +36,15 @@ if (-not [string]::IsNullOrWhiteSpace($RequestedVersion)) {
                 $tag = ($exact | Select-Object -First 1).ToString().Trim()
                 $ahead = $false
             } else {
-                $near = & git describe --tags --abbrev=0 2>$null
-                if ($LASTEXITCODE -eq 0 -and $near) {
-                    $tag = ($near | Select-Object -First 1).ToString().Trim()
+                $tags = & git tag --list 'v*' --sort=-version:refname 2>$null
+                if ($LASTEXITCODE -eq 0 -and $tags) {
+                    foreach ($candidate in $tags) {
+                        $text = $candidate.ToString().Trim()
+                        if ($text -match '^v?\d+\.\d+\.\d+$') {
+                            $tag = $text
+                            break
+                        }
+                    }
                 }
             }
             if ($tag -match '^v?(\d+)\.(\d+)\.(\d+)$') {

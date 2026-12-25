@@ -52,12 +52,13 @@ Toutes les dates sont au format AAAA-MM-JJ.
   (`ThumbnailReorderSupport=2`).
 - ⚠️ **Redémarrage de l'explorateur** : `restart-explorer` et le bouton « Redémarrer Explorer » ferment la barre des tâches et les fenêtres de l'explorateur (les autres applications restent ouvertes) ; une confirmation est demandée dans l'interface.
 
-## 2026-12-24 - Version 1.4.6 : redémarrage de l'explorateur, corrections d'audit et tests GUI
+## 2026-12-25 - Version 1.4.6 : redémarrage de l'explorateur, corrections d'audit et tests GUI
 
 ### ⚠️ Erreurs et problèmes
 
 - ⚠️ **Redémarrage de l'explorateur** : le bouton « Redémarrer Explorer » (confirmation demandée) et `TraySlim.exe restart-explorer` ferment la barre des tâches et les fenêtres de l'explorateur, puis relancent `explorer.exe` et l'agent si `Enabled=1` ; les applications des autres processus ne sont pas fermées. En cas d'échec, consulter les journaux.
-- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur, barres des tâches verticale/secondaire ; smoke test GUI exécuté localement avec PowerShell 7 (`pwsh`) et une session interactive (le workflow CI a été mis à jour mais pas encore exécuté).
+- ⚠️ **Non testé** : redémarrage complet de Windows, autre compte utilisateur, barres des tâches verticale/secondaire ; smoke test GUI exécuté localement avec PowerShell 7 (`pwsh`) et une session interactive (sous CI sans bureau interactif il s'arrête avec `SKIP` ; le runner GitHub n'a pas été exécuté).
+- ⚠️ **Smoke test payload** : `tools\smoke_test_payload.ps1` est un test d'intégration local interactif (non exécuté sur la CI, où il s'arrête avec `SKIP`) ; il redémarre brièvement l'agent et le masquage puis restaure le registre et la clé Run.
 
 ### Nouveautés
 
@@ -67,22 +68,27 @@ Toutes les dates sont au format AAAA-MM-JJ.
 ### Corrections
 
 - **GUI (`WndProc`)** : retours manquants après les branches `WM_LBUTTONDOWN` et `WM_SETCURSOR` (comportement indéfini, avertissement C4715 à chaque build) corrigés par `DefWindowProcW`.
-- **Installation** : pré-vérification des 4 cibles remplaçables puis copies vers des fichiers `.new` avant remplacement, pour ne plus laisser une installation mixte ancien/nouveau si un binaire est verrouillé ; `uninstall` valide le dossier avant de désactiver et signale si le dossier est conservé pour d'autres fichiers.
+- **Installation** : pré-vérification des 4 cibles remplaçables, copies vers des fichiers `.new` puis sauvegarde `.bak` des cibles et remplacement avec rollback complet (y compris si l'écriture de la clé Run échoue) ; `uninstall` valide le dossier avant de désactiver et signale si le dossier est conservé pour d'autres fichiers.
+- **`restart-explorer`** : vérifie le retour de `LaunchAgent()` et renvoie 1 avec un message si l'agent n'a pas pu être relancé ; l'interface adapte son message d'erreur.
 - **`on`** : la valeur et le type exacts de la clé Run précédente sont sauvegardés et restaurés si l'écriture ou le lancement de l'agent échoue.
+- **Attente CLI GUI** : `RunCliWaitCode` termine l'enfant après le délai de 15 s au lieu de le laisser poursuivre en arrière-plan après un message d'échec.
 - **Désinstallation différée** : remplacement de la boucle `cmd.exe` (30 s, `%` interprété, `cmd.exe` résolu par PATH) par un script PowerShell détaché encodé en Base64 (chemin décodé, suppression dès que les fichiers sont libérés, sans échéance courte).
 - **Journal payload** : accès concurrents sérialisés par mutex et ouverture avec `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` (plus de ligne perdue en cas d'écritures simultanées UI/watcher).
 - **Interface** : quand le masquage est désactivé, aucun bouton d'icône n'apparaît sélectionné et un clic sur une icône l'active ; plus de restauration asynchrone de la clé Run après un `off` (course éliminée par `--keep-autostart`) ; noms accessibles des boutons de réduction/réordonnancement alignés sur les nouveaux libellés.
 - **Journaux** : `LogClassifier` reconnaît `incomplet`/`incomplete` (échecs d'installation des hooks) et 2 cas de test ajoutés.
 - **Attribution** : le mod « Taskbar Thumbnail Reorder » de m417z (GPL-3.0) est maintenant cité dans `TraySlim.exe about` et le panneau À propos, comme dans le README.
-- **CI** : job `release` limité à `refs/heads/main` ; smoke test CLI tolérant au build Windows et testant le refus `ThumbnailReorderSupport=2` ; ajout du smoke test GUI (`tools\smoke_test_gui.ps1`, 11 vérifications UIA) aux jobs PR et release.
-- **Payload** : suppression du double `PostTaskbarReapply()` pour un même changement de `TaskbarCompact`.
+- **CI** : job `release` limité à `refs/heads/main` ; smoke test CLI tolérant au build Windows et testant le refus `ThumbnailReorderSupport=2` ; ajout du smoke test GUI (`tools\smoke_test_gui.ps1`, 11 vérifications UIA) aux jobs PR et release, avec `SKIP` si la CI n'a pas de bureau interactif ; nouveau `tools\smoke_test_payload.ps1` d'intégration locale (7 vérifications, `SKIP` en CI).
+- **Payload** : suppression du double `PostTaskbarReapply()` pour un même changement de `TaskbarCompact` ; recalcul adaptatif déclenché par `SizeChanged` du répéteur et repli périodique ralenti à 1 s (au lieu de 400 ms).
+- **À propos** : le résultat de `update-check` n'est plus alloué sur tas et transmis par `PostMessage` (fuite possible à la fermeture pendant la vérification) ; résultat global protégé par mutex, génération de requête et fenêtre cible atomique.
+- **Versions** : `tools\version.ps1` choisit le dernier tag global (`git tag --sort=-version:refname`) et non plus seulement un tag atteignable, cohérent avec la CI.
+- **Lean** : liste unique `kInstalledFiles` partagée par `install`, `uninstall` et la suppression différée.
 - **Documentation** : README FR/EN, CHANGELOG FR/EN et `AGENTS.md` mis à jour (toutes les commandes, tests et limites).
 
 ### Tests
 
-- `build.cmd` OK sans avertissement C4715 (seul le C4002 de l'en-tête C++/WinRT du SDK subsiste) ; `test_log_classifier` (35 cas), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cas), `smoke_test.ps1` (55 vérifications), `pwsh -File tools\smoke_test_gui.ps1` (11 vérifications) OK.
-- Test réel Windows 11 : nouvelle interface contrôlée par capture d'écran (ligne « Redémarrer l'explorateur Windows », boutons et crédits À propos complets) ; clic UIA sur Volume (désélection : `Enabled=0`, `HideIcons=0`, clé Run inchangée ; resélection : `Enabled=1`, `HideIcons=1`, clé Run inchangée, masquage actif) ; bouton « Redémarrer Explorer » avec confirmation (IDYES) : nouvel explorateur, agent relancé, payload hooké précocement. Test d'installation/désinstallation dans un environnement `LOCALAPPDATA`/`APPDATA` temporaire : installation OK, `install` avec fichier verrouillé refuse sans modifier les 4 fichiers, `uninstall` avec fichier verrouillé planifie la suppression et supprime le dossier par le PowerShell détaché après libération ; registre restauré.
-- État initial restauré (registre, agent et interface lancés depuis `bin`, explorer redémarré).
+- `build.cmd` OK sans avertissement C4715 (seul le C4002 de l'en-tête C++/WinRT du SDK subsiste) ; `test_log_classifier` (35 cas), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cas), `smoke_test.ps1` (55 vérifications), `pwsh -File tools\smoke_test_gui.ps1` (11 vérifications), `pwsh -File tools\smoke_test_payload.ps1` (7 vérifications) OK.
+- Test réel Windows 11 : nouvelle interface contrôlée par capture d'écran (ligne « Redémarrer l'explorateur Windows », boutons et crédits À propos complets) ; clic UIA sur Volume (désélection : `Enabled=0`, `HideIcons=0`, clé Run inchangée ; resélection : `Enabled=1`, `HideIcons=1`, clé Run inchangée, masquage actif) ; bouton « Redémarrer Explorer » avec confirmation (IDYES) : nouvel explorateur, agent relancé, payload hooké précocement. Test d'installation/désinstallation dans un environnement `LOCALAPPDATA`/`APPDATA` temporaire : installation OK (aucun `.bak` résiduel), `install` avec fichier verrouillé refuse sans modifier les 4 fichiers, `uninstall` avec fichier verrouillé planifie la suppression et supprime le dossier par le PowerShell détaché après libération ; registre restauré. Test payload local : hooks, `AppliedPid`, masquage actif puis `off` et remise à 0.
+- État initial restauré (registre, agent et interface lancés depuis `bin`, explorer redémarré ; agent unique, réordonnancement désactivé).
 
 ## 2026-12-23 - Version 1.4.5 : réordonnancement des miniatures de la barre des tâches
 

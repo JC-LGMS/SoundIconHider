@@ -23,12 +23,13 @@ All dates are in YYYY-MM-DD format.
 - ⚠️ **Thumbnail reordering**: Windows 11 24H2+ only, XAML path (`Taskbar.dll` 10.0.10011.16384, `Taskbar.View.dll` 2610.27000.0, `comctl32!DPA_GetPtr`); adjacent thumbnails only, order not kept across an explorer or Windows restart, vertical/secondary taskbars untested; a Windows version older than 24H2 or a missing/ambiguous signature does not prevent masking but is reported as not supported in `status`, the UI (greyed-out switch) and the log (`ThumbnailReorderSupport=2`).
 - ⚠️ **Restarting Explorer**: `restart-explorer` and the “Restart Explorer” button close the taskbar and Explorer windows (other applications stay open); the UI asks for confirmation.
 
-## 2026-12-24 — Version 1.4.6: Explorer restart, audit fixes and GUI tests
+## 2026-12-25 — Version 1.4.6: Explorer restart, audit fixes and GUI tests
 
 ### ⚠️ Errors and issues
 
 - ⚠️ **Restarting Explorer**: the “Restart Explorer” button (confirmation required) and `TraySlim.exe restart-explorer` close the taskbar and Explorer windows, then restart `explorer.exe` and the agent if `Enabled=1`; other applications are not closed. On failure, check the logs.
-- ⚠️ **Untested**: full Windows restart, another user account, vertical/secondary taskbars; GUI smoke test run locally with PowerShell 7 (`pwsh`) in an interactive session (the CI workflow was updated but not yet executed).
+- ⚠️ **Untested**: full Windows restart, another user account, vertical/secondary taskbars; GUI smoke test run locally with PowerShell 7 (`pwsh`) in an interactive session (on CI without an interactive desktop it exits with `SKIP`; the GitHub runner was not executed).
+- ⚠️ **Payload smoke test**: `tools\smoke_test_payload.ps1` is a local interactive integration test (not run in CI, where it exits with `SKIP`); it briefly restarts the agent and masking, then restores the registry and Run value.
 
 ### New features
 
@@ -38,22 +39,27 @@ All dates are in YYYY-MM-DD format.
 ### Fixes
 
 - **GUI (`WndProc`)**: missing returns after the `WM_LBUTTONDOWN` and `WM_SETCURSOR` branches (undefined behavior, C4715 warning on every build) fixed with `DefWindowProcW`.
-- **Install**: preflight of the 4 replaceable targets, then copy to `.new` files before replacing, so a locked binary no longer leaves a mixed old/new installation; `uninstall` validates the folder before disabling and reports when the folder is kept for other files.
+- **Install**: preflight of the 4 replaceable targets, copy to `.new` files, then `.bak` backup of targets and replacement with full rollback (including when writing the Run value fails); `uninstall` validates the folder before disabling and reports when the folder is kept for other files.
+- **`restart-explorer`**: checks the `LaunchAgent()` result and returns 1 with a message if the agent could not be restarted; the UI error text matches.
 - **`on`**: previous Run value and type are saved and restored if writing or starting the agent fails.
+- **GUI CLI wait**: `RunCliWaitCode` terminates the child after the 15 s timeout instead of letting it continue in the background after an error message.
 - **Deferred uninstall**: replaced the `cmd.exe` loop (30 s, `%` expansion, `cmd.exe` resolved through PATH) by a detached PowerShell script encoded in Base64 (decoded path, deletion as soon as files are released, no short deadline).
 - **Payload log**: concurrent writes serialized by a mutex and file opened with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` (no lost line when UI/watcher write simultaneously).
 - **UI**: when masking is disabled no icon button appears selected and clicking an icon enables it; no asynchronous Run restore after `off` (race removed by `--keep-autostart`); accessible names of width/reorder buttons aligned with the new labels.
 - **Logs**: `LogClassifier` recognises `incomplet`/`incomplete` (hook installation failures) and 2 test cases were added.
 - **Attribution**: m417z’s “Taskbar Thumbnail Reorder” mod (GPL-3.0) is now credited in `TraySlim.exe about` and the About panel, as in the README.
-- **CI**: `release` job restricted to `refs/heads/main`; CLI smoke test adapts to the Windows build and tests the `ThumbnailReorderSupport=2` refusal; GUI smoke test (`tools\smoke_test_gui.ps1`, 11 UIA checks) added to PR and release jobs.
-- **Payload**: removed duplicate `PostTaskbarReapply()` for a single `TaskbarCompact` change.
+- **CI**: `release` job restricted to `refs/heads/main`; CLI smoke test adapts to the Windows build and tests the `ThumbnailReorderSupport=2` refusal; GUI smoke test (`tools\smoke_test_gui.ps1`, 11 UIA checks) added to PR and release jobs, exiting with `SKIP` when CI has no interactive desktop; new local integration `tools\smoke_test_payload.ps1` (7 checks, `SKIP` in CI).
+- **Payload**: removed duplicate `PostTaskbarReapply()` for a single `TaskbarCompact` change; adaptive recomputation is also triggered by the repeater's `SizeChanged`, with the periodic fallback slowed to 1 s (instead of 400 ms).
+- **About**: `update-check` result is no longer heap-allocated and passed through `PostMessage` (possible leak when closing during a check); global mutex-protected result, request generation and atomic target window.
+- **Versions**: `tools\version.ps1` selects the latest global tag (`git tag --sort=-version:refname`) instead of only a reachable tag, consistent with CI.
+- **Lean**: single `kInstalledFiles` list shared by `install`, `uninstall` and deferred removal.
 - **Documentation**: FR/EN README, CHANGELOG and `AGENTS.md` updated (all commands, tests and limitations).
 
 ### Tests
 
-- `build.cmd` OK without C4715 warning (only the SDK C++/WinRT header C4002 remains); `test_log_classifier` (35 cases), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cases), `smoke_test.ps1` (55 checks), `pwsh -File tools\smoke_test_gui.ps1` (11 checks) OK.
-- Real Windows 11 test: new UI checked by screenshot (“Restart Windows Explorer” row, full buttons and About credits); UIA click on Volume (deselect: `Enabled=0`, `HideIcons=0`, Run value unchanged; reselect: `Enabled=1`, `HideIcons=1`, Run value unchanged, masking active); “Restart Explorer” button with confirmation (IDYES): new explorer, agent restarted, payload hooked early. Install/uninstall test in a temporary `LOCALAPPDATA`/`APPDATA` environment: install OK, `install` with a locked file refused without changing any of the 4 files, `uninstall` with a locked file scheduled removal and the detached PowerShell deleted the folder after release; registry restored.
-- Initial state restored (registry, agent and UI started from `bin`, explorer restarted).
+- `build.cmd` OK without C4715 warning (only the SDK C++/WinRT header C4002 remains); `test_log_classifier` (35 cases), `test_log_io`, `test_update_check`, `test_agent_policy` (19 cases), `smoke_test.ps1` (55 checks), `pwsh -File tools\smoke_test_gui.ps1` (11 checks), `pwsh -File tools\smoke_test_payload.ps1` (7 checks) OK.
+- Real Windows 11 test: new UI checked by screenshot (“Restart Windows Explorer” row, full buttons and About credits); UIA click on Volume (deselect: `Enabled=0`, `HideIcons=0`, Run value unchanged; reselect: `Enabled=1`, `HideIcons=1`, Run value unchanged, masking active); “Restart Explorer” button with confirmation (IDYES): new explorer, agent restarted, payload hooked early. Install/uninstall test in a temporary `LOCALAPPDATA`/`APPDATA` environment: install OK (no leftover `.bak`), `install` with a locked file refused without changing any of the 4 files, `uninstall` with a locked file scheduled removal and the detached PowerShell deleted the folder after release; registry restored. Local payload test: hooks, `AppliedPid`, masking active then `off` and reset to 0.
+- Initial state restored (registry, agent and UI started from `bin`, explorer restarted; single agent, reordering disabled).
 
 ## 2026-12-23 — Version 1.4.5: taskbar thumbnail reordering
 

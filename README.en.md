@@ -452,7 +452,11 @@ Known limitations:
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` and the Run
   value; does not touch `Enabled` or logs); GUI smoke test (PowerShell 7):
   `pwsh -File tools\smoke_test_gui.ps1` (11 UIA checks of buttons, removed
-  options, close and geometry restore); log
+  options, close and geometry restore; `SKIP` when CI has no interactive
+  desktop); local payload integration test:
+  `pwsh -File tools\smoke_test_payload.ps1` (7 checks: `on --log`, hooks and
+  AppliedPid, masking active, `off`, reset to zero; `SKIP` in CI; restores
+  registry and Run value); log
   classifier, log tail reader, update-check and agent decision self-tests:
   `build\test_log_classifier.exe` (35 cases), `build\test_log_io.exe`,
   `build\test_update_check.exe` and `build\test_agent_policy.exe` (19 cases);
@@ -485,6 +489,7 @@ tools\make_icon.py                     regenerates appicon.png and the .ico (Pil
 tools\check_volume_icon.ps1            UIA check of the icon visibility
 tools\smoke_test.ps1                   CLI smoke test (options and error codes)
 tools\smoke_test_gui.ps1               GUI smoke test (UIA, buttons and removed options)
+tools\smoke_test_payload.ps1           local payload integration test (hooks, masking, on/off)
 tools\test_log_classifier.cpp          log classifier self-test
 tools\test_log_io.cpp                  log tail reader / sliding window self-test
 tools\test_update_check.cpp            offline update-check test (version compare + tag parsing)
