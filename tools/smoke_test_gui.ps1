@@ -3,6 +3,8 @@
 # Smoke test GUI : lance TraySlimGui.exe, verifie par UI Automation la presence
 # des boutons/options attendus (et l'absence des anciens interrupteurs), puis
 # ferme la fenetre et restaure la geometrie memorisee.
+# Execution locale uniquement : en CI (GITHUB_ACTIONS/CI), le runner n'a pas de
+# bureau interactif exploitable par UIA et le script s'arrete avec SKIP.
 param([string]$Exe = (Join-Path $PSScriptRoot '..\bin\TraySlimGui.exe'))
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +12,13 @@ $Exe = [IO.Path]::GetFullPath($Exe)
 if (-not (Test-Path $Exe)) {
   Write-Output "Introuvable : $Exe"
   exit 2
+}
+
+# Le runner GitHub n'offre pas de bureau interactif exploitable par UIA
+# (fenetre creee mais aucun controle descendant accessible).
+if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') {
+  Write-Output 'SKIP smoke test GUI : execution locale requise (pas de bureau interactif en CI).'
+  exit 0
 }
 
 Add-Type -AssemblyName UIAutomationClient

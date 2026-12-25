@@ -452,8 +452,8 @@ Known limitations:
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` and the Run
   value; does not touch `Enabled` or logs); GUI smoke test (PowerShell 7):
   `pwsh -File tools\smoke_test_gui.ps1` (11 UIA checks of buttons, removed
-  options, close and geometry restore; `SKIP` when CI has no interactive
-  desktop); local payload integration test:
+  options, close and geometry restore; `SKIP` in CI, the GitHub runner not
+  offering an interactive desktop usable by UIA); local payload integration test:
   `pwsh -File tools\smoke_test_payload.ps1` (7 checks: `on --log`, hooks and
   AppliedPid, masking active, `off`, reset to zero; `SKIP` in CI; restores
   registry and Run value); log

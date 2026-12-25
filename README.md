@@ -479,8 +479,9 @@ Limites connues :
   `TaskbarCompact`, `ThumbnailReorder`, `ThumbnailReorderSupport` et la clé Run ;
   ne touche ni à `Enabled` ni aux journaux) ; smoke test GUI (PowerShell 7) :
   `pwsh -File tools\smoke_test_gui.ps1` (11 vérifications UIA des boutons,
-  options retirées, fermeture et restauration de la géométrie ; `SKIP` si la
-  CI n'a pas de bureau interactif) ; test d'intégration local du payload :
+  options retirées, fermeture et restauration de la géométrie ; `SKIP` en CI,
+  le runner GitHub n'offrant pas de bureau interactif exploitable par UIA) ;
+  test d'intégration local du payload :
   `pwsh -File tools\smoke_test_payload.ps1` (7 vérifications : `on --log`,
   hooks/AppliedPid, masquage actif, `off`, remise à zéro ; `SKIP` en CI ;
   restaure registre et clé Run) ;
